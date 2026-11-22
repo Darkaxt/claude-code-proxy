@@ -1826,7 +1826,9 @@ async fn smoke_codex_http_server_compaction_fast_fails_usage_limit() {
                 {"type":"tool_result","tool_use_id":"tool-1","content":"result"},
                 {"type":"text","text":"CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nYour task is to create a detailed summary of the conversation so far, paying close attention to the user's explicit requests."}
             ]},
-            {"role":"assistant","content":"context appended after the internal compact prompt"}
+            {"role":"assistant","content":"context appended after the internal compact prompt"},
+            {"role":"system","content":"Hook success"},
+            {"role":"system","content":"Concise output style"}
         ]
     }))
     .await;

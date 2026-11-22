@@ -371,6 +371,11 @@ fn is_compact_message_content(content: &Value) -> bool {
     }
 }
 
+/// Claude Code appends a `system`-role message after the user turn when a
+/// `UserPromptSubmit` hook or an output style emits text, so the compaction
+/// instruction is carried by the final *user* message, not the final message.
+/// The fork also accepts appended context within its bounded detection tail;
+/// preserve that recovery behavior alongside trailing hook/system messages.
 pub(crate) fn is_compact_messages_request(request: &MessagesRequest) -> bool {
     is_compact_request(flatten_system_text(request.extra.get("system")).as_deref())
         || request
@@ -637,7 +642,7 @@ fn translate_request_inner(
 
     let effort = read_effort(req)?;
     let codex_effort = to_codex_effort(effort);
-    let mut resolved_effort = if apply_codex_config {
+    let mut resolved_effort = if apply_codex_config && !req.bypass_provider_effort_override {
         resolve_effort(codex_effort)?
     } else {
         codex_effort
@@ -2114,6 +2119,22 @@ mod tests {
         }))
         .unwrap();
 
+        assert!(is_compact_messages_request(&req));
+    }
+
+    #[test]
+    fn compact_request_detected_when_hook_system_message_follows_user() {
+        let req: MessagesRequest = serde_json::from_value(json!({
+            "model": "gpt-6-astra",
+            "messages": [
+                {"role": "user", "content": "prior turn"},
+                {"role": "assistant", "content": "prior reply"},
+                {"role": "user", "content": "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\nYour task is to create a detailed summary of the conversation so far."},
+                {"role": "system", "content": "UserPromptSubmit hook success"},
+                {"role": "system", "content": "Concise output style"}
+            ],
+            "system": "You are Claude Code."
+        })).unwrap();
         assert!(is_compact_messages_request(&req));
     }
 

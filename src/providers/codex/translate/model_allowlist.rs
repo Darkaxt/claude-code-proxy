@@ -158,6 +158,8 @@ pub fn uses_responses_lite_with_full_lane(model: &str, full_lane: bool) -> bool 
                 | "gpt-6-sol"
                 | "gpt-6.1-sol"
                 | "gpt-6.1-terra"
+                | "gpt-6.2-astra"
+                | "gpt-6.2-sol"
         )
     {
         return false;
@@ -201,6 +203,8 @@ mod tests {
             "gpt-6-sol",
             "gpt-6.1-sol",
             "gpt-6.1-terra",
+            "gpt-6.2-astra",
+            "gpt-6.2-sol",
         ] {
             assert!(uses_responses_lite_with_full_lane(model, false), "{model}");
             assert!(!uses_responses_lite_with_full_lane(model, true), "{model}");

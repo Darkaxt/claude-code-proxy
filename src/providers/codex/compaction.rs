@@ -599,6 +599,41 @@ mod tests {
     }
 
     #[test]
+    fn instruction_removal_preserves_trailing_hooks_and_context() {
+        let instruction = ResponsesInputItem::Message {
+            role: "user".into(),
+            content: vec![ResponsesContentPart::InputText {
+                text: "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\nYour task is to create a detailed summary of the conversation so far".into(),
+            }],
+        };
+        let hook = ResponsesInputItem::Message {
+            role: "developer".into(),
+            content: vec![ResponsesContentPart::InputText {
+                text: "Hook success".into(),
+            }],
+        };
+        let assistant = ResponsesInputItem::Message {
+            role: "assistant".into(),
+            content: vec![],
+        };
+        let cleaned =
+            without_compaction_instruction(&[instruction.clone(), hook.clone(), hook.clone()]);
+        assert_eq!(cleaned.len(), 2);
+        assert!(
+            !serde_json::to_string(&cleaned)
+                .unwrap()
+                .contains("CRITICAL")
+        );
+        let cleaned = without_compaction_instruction(&[instruction, assistant, hook]);
+        assert_eq!(cleaned.len(), 2);
+        assert!(
+            !serde_json::to_string(&cleaned)
+                .unwrap()
+                .contains("CRITICAL")
+        );
+    }
+
+    #[test]
     fn parses_exactly_one_completed_compaction_item() {
         let body = b"data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"compaction\",\"encrypted_content\":\"opaque\"}}\n\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n";
         assert!(matches!(

@@ -3113,6 +3113,8 @@ mod tests {
         for (requested, lite_only) in [
             ("gpt-6.1-terra", false),
             ("gpt-6-sol", false),
+            ("gpt-6.2-astra", false),
+            ("gpt-6.2-sol", false),
             ("gpt-6-luna", true),
         ] {
             for full_lane in [false, true] {
@@ -3131,6 +3133,50 @@ mod tests {
                 )
                 .unwrap();
                 assert_eq!(translated.parallel_tool_calls, !lite);
+            }
+        }
+    }
+
+    #[test]
+    fn translation_preserves_6_2_model_and_tier_across_lanes() {
+        use translate::request::ServiceTier;
+        for (requested, model, tier) in [
+            ("gpt-6.2-astra", "gpt-6.2-astra", None),
+            ("gpt-6.2-sol", "gpt-6.2-sol", None),
+            (
+                "gpt-6.2-astra-fast",
+                "gpt-6.2-astra",
+                Some(ServiceTier::Priority),
+            ),
+            (
+                "gpt-6.2-sol-fast",
+                "gpt-6.2-sol",
+                Some(ServiceTier::Priority),
+            ),
+        ] {
+            for hosted_search in [false, true] {
+                let tools = if hosted_search {
+                    serde_json::json!([{"type":"web_search_20250305", "name":"web_search"}])
+                } else {
+                    serde_json::json!([])
+                };
+                let mut body = request_with_tools(tools);
+                body.model = Some(requested.to_string());
+                let mut resolved = resolve_model_request_with_config_override(requested, false);
+                let lite = apply_model_lane_for_request(&mut resolved.model, &body, false);
+                let translated = translate_request(
+                    &body,
+                    TranslateOptions {
+                        model: resolved.model,
+                        service_tier: resolved.service_tier,
+                        session_id: None,
+                        use_responses_lite: lite,
+                    },
+                )
+                .unwrap();
+                assert_eq!(translated.model, model);
+                assert_eq!(translated.service_tier, tier);
+                assert_eq!(translated.client_metadata.is_some(), !hosted_search);
             }
         }
     }
