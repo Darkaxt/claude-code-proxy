@@ -232,6 +232,8 @@ impl CodexProvider {
                 );
             }
         };
+        translated.access_programs =
+            translate::model_allowlist::access_programs(&resolved.model, resolved.daybreak);
 
         let compact_boundary = is_compact_messages_request(&body);
         let server_compaction_enabled = config::codex_server_compaction();
@@ -2716,6 +2718,7 @@ mod tests {
             parallel_tool_calls: true,
             include: None,
             client_metadata: None,
+            access_programs: None,
             service_tier: None,
             prompt_cache_key: None,
             text: translate::request::ResponsesText {
@@ -3369,6 +3372,8 @@ mod tests {
         assert!(models.contains(&"gpt-6-astra-fast".to_string()));
         assert!(models.contains(&"gpt-6-astra-ultrafast".to_string()));
         assert!(!models.contains(&"gpt-6-sol-ultrafast".to_string()));
+        assert!(models.contains(&"gpt-6-sol-daybreak".to_string()));
+        assert!(!models.contains(&"gpt-6.2-sol-daybreak".to_string()));
     }
 
     #[test]
