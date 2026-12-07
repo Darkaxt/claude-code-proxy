@@ -94,6 +94,9 @@ pub struct ResponsesRequest {
     pub include: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_metadata: Option<std::collections::HashMap<String, String>>,
+    /// Codex access programs, e.g. `{"cyber": "daybreak_blue"}` for Daybreak.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_programs: Option<std::collections::BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_tier: Option<ServiceTier>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -569,6 +572,7 @@ fn translate_request_inner(
         tools: None,
         include: None,
         client_metadata: None,
+        access_programs: None,
         service_tier: None,
         prompt_cache_key: None,
         reasoning: None,

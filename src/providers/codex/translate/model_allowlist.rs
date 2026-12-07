@@ -23,6 +23,8 @@ pub const MODEL_ALIASES: &[(&str, &str)] = &[
 pub struct ResolvedModel {
     pub model: String,
     pub service_tier: Option<ServiceTier>,
+    /// Send Codex's Daybreak access program ([`codex_models::DAYBREAK_ACCESS_PROGRAM`]).
+    pub daybreak: bool,
 }
 
 /// Models whose Codex catalog entry offers the `ultrafast` service tier.
@@ -31,6 +33,15 @@ pub const ULTRAFAST_MODELS: &[&str] = &["gpt-6-astra", "gpt-6.1-sol"];
 
 const FAST_SUFFIX: &str = "-fast";
 const ULTRAFAST_SUFFIX: &str = "-ultrafast";
+const DAYBREAK_SUFFIX: &str = "-daybreak";
+
+/// Splits `-daybreak` off a model whose Codex catalog entry offers Daybreak.
+pub fn split_daybreak_suffix(model: &str) -> Option<&str> {
+    let base = model.strip_suffix(DAYBREAK_SUFFIX)?;
+    codex_models::daybreak_models()
+        .contains(base)
+        .then_some(base)
+}
 
 /// Splits a local service-tier suffix off a registered model: `-fast` on any
 /// registered model, `-ultrafast` only on [`ULTRAFAST_MODELS`].
@@ -52,6 +63,9 @@ pub fn tier_model_variants(model: &str) -> Vec<String> {
     if ULTRAFAST_MODELS.contains(&model) {
         variants.push(format!("{model}{ULTRAFAST_SUFFIX}"));
     }
+    if codex_models::daybreak_models().contains(model) {
+        variants.push(format!("{model}{DAYBREAK_SUFFIX}"));
+    }
     variants
 }
 
@@ -66,14 +80,23 @@ pub fn service_tier_for_model(model: &str, tier: ServiceTier) -> ServiceTier {
 }
 
 fn resolve_tier_model_alias(model: &str) -> ResolvedModel {
+    if let Some(base) = split_daybreak_suffix(model) {
+        return ResolvedModel {
+            model: base.to_string(),
+            service_tier: None,
+            daybreak: true,
+        };
+    }
     match split_tier_suffix(model) {
         Some((base, tier)) => ResolvedModel {
             model: base.to_string(),
             service_tier: Some(tier),
+            daybreak: false,
         },
         None => ResolvedModel {
             model: model.to_string(),
             service_tier: None,
+            daybreak: false,
         },
     }
 }
@@ -111,10 +134,29 @@ fn resolve_with_model_override(model: &str, override_model: Option<&str>) -> Res
         .or(requested.service_tier)
         .map(|tier| service_tier_for_model(&resolved.model, tier));
 
+    // Daybreak, requested or on the override, applies only where the final model offers it.
+    let daybreak = (resolved.daybreak || requested.daybreak)
+        && codex_models::daybreak_models().contains(&resolved.model);
+
     ResolvedModel {
         model: resolved.model,
         service_tier,
+        daybreak,
     }
+}
+
+/// The `access_programs` a request on `model` carries: Daybreak's cyber program
+/// when it was asked for and the model (after lane changes) still offers it.
+pub fn access_programs(
+    model: &str,
+    daybreak: bool,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    (daybreak && codex_models::daybreak_models().contains(model)).then(|| {
+        std::collections::BTreeMap::from([(
+            "cyber".to_string(),
+            codex_models::DAYBREAK_ACCESS_PROGRAM.to_string(),
+        )])
+    })
 }
 
 pub fn resolve_model(model: &str) -> String {
@@ -184,7 +226,7 @@ pub fn is_valid_model_for_codex(model: &str) -> bool {
     if models.contains_key(model) {
         return true;
     }
-    if split_tier_suffix(model).is_some() {
+    if split_tier_suffix(model).is_some() || split_daybreak_suffix(model).is_some() {
         return true;
     }
     MODEL_ALIASES.iter().any(|(alias, _)| *alias == model)
@@ -228,6 +270,51 @@ mod tests {
         let resolved = resolve_model_request("gpt-6.1-sol-fast");
         assert_eq!(resolved.model, "gpt-6.1-sol");
         assert_eq!(resolved.service_tier, Some(ServiceTier::Priority));
+    }
+
+    #[test]
+    fn daybreak_suffix_applies_only_to_models_that_offer_it() {
+        let resolved = resolve_model_request("gpt-6-sol-daybreak");
+        assert_eq!(resolved.model, "gpt-6-sol");
+        assert!(resolved.daybreak);
+        assert_eq!(resolved.service_tier, None);
+        assert!(is_valid_model_for_codex("gpt-6-sol-daybreak"));
+        assert!(tier_model_variants("gpt-6-sol").contains(&"gpt-6-sol-daybreak".to_string()));
+
+        // gpt-6.2-sol offers only the standard program.
+        assert!(split_daybreak_suffix("gpt-6.2-sol-daybreak").is_none());
+        assert!(!is_valid_model_for_codex("gpt-6.2-sol-daybreak"));
+        assert!(
+            !tier_model_variants("gpt-6.2-sol")
+                .iter()
+                .any(|m| m.ends_with("-daybreak"))
+        );
+        assert!(!resolve_model_request("gpt-6.2-sol-daybreak").daybreak);
+        assert!(!resolve_model_request("gpt-6-sol").daybreak);
+    }
+
+    #[test]
+    fn daybreak_survives_an_override_only_when_the_override_offers_it() {
+        let kept = resolve_with_model_override("gpt-6-sol-daybreak", Some("gpt-6-luna"));
+        assert_eq!(kept.model, "gpt-6-luna");
+        assert!(kept.daybreak);
+        let dropped = resolve_with_model_override("gpt-6-sol-daybreak", Some("gpt-6.2-sol"));
+        assert_eq!(dropped.model, "gpt-6.2-sol");
+        assert!(!dropped.daybreak);
+        let from_override = resolve_with_model_override("opus", Some("gpt-6-sol-daybreak"));
+        assert_eq!(from_override.model, "gpt-6-sol");
+        assert!(from_override.daybreak);
+    }
+
+    #[test]
+    fn daybreak_sends_the_cyber_access_program() {
+        let programs = access_programs("gpt-6-sol", true).expect("daybreak programs");
+        assert_eq!(
+            programs.get("cyber").map(String::as_str),
+            Some("daybreak_blue")
+        );
+        assert!(access_programs("gpt-6-sol", false).is_none());
+        assert!(access_programs("gpt-6.2-sol", true).is_none());
     }
 
     #[test]

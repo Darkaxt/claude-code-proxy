@@ -20,8 +20,9 @@ use crate::traffic::{
 
 use super::client::{CodexError, CodexHttpClient};
 use super::translate::model_allowlist::{
-    MODEL_ALIASES, assert_allowed_model, full_lane_web_search_model, service_tier_for_model,
-    split_tier_suffix, uses_responses_lite_with_full_lane,
+    MODEL_ALIASES, access_programs, assert_allowed_model, full_lane_web_search_model,
+    service_tier_for_model, split_daybreak_suffix, split_tier_suffix,
+    uses_responses_lite_with_full_lane,
 };
 use super::translate::request::ServiceTier;
 
@@ -96,7 +97,7 @@ pub fn validate_native_request_model(body: &Value) -> Result<String, Response> {
                 None,
             )
         })?;
-    let (resolved, _) = resolve_native_model(&requested);
+    let (resolved, _, _) = resolve_native_model(&requested);
     if let Err(error) = assert_allowed_model(&resolved) {
         return Err(openai_error(
             StatusCode::BAD_REQUEST,
@@ -120,7 +121,7 @@ fn shape_native_request(body: &mut Value, full_lane: bool) -> Result<NativeResol
         .as_object_mut()
         .expect("validated native Responses body must be an object");
 
-    let (mut model, service_tier) = resolve_native_model(&requested);
+    let (mut model, service_tier, daybreak) = resolve_native_model(&requested);
 
     let hosted_web_search = has_native_hosted_web_search(object);
     if hosted_web_search {
@@ -135,6 +136,11 @@ fn shape_native_request(body: &mut Value, full_lane: bool) -> Result<NativeResol
             json!(service_tier_for_model(&model, tier)),
         );
     }
+    if let Some(programs) = access_programs(&model, daybreak)
+        && !object.contains_key("access_programs")
+    {
+        object.insert("access_programs".to_string(), json!(programs));
+    }
 
     Ok(NativeResolved {
         use_responses_lite: uses_responses_lite_with_full_lane(&model, full_lane)
@@ -147,7 +153,10 @@ fn shape_native_request(body: &mut Value, full_lane: bool) -> Result<NativeResol
     })
 }
 
-fn resolve_native_model(requested: &str) -> (String, Option<ServiceTier>) {
+fn resolve_native_model(requested: &str) -> (String, Option<ServiceTier>, bool) {
+    if let Some(base) = split_daybreak_suffix(requested) {
+        return (base.to_string(), None, true);
+    }
     let (requested, service_tier) = match split_tier_suffix(requested) {
         Some((base, tier)) => (base, Some(tier)),
         None => (requested, None),
@@ -157,7 +166,7 @@ fn resolve_native_model(requested: &str) -> (String, Option<ServiceTier>) {
         .find(|(alias, _)| *alias == requested)
         .map(|(_, target)| *target)
         .unwrap_or(requested);
-    (model.to_string(), service_tier)
+    (model.to_string(), service_tier, false)
 }
 
 fn has_native_hosted_web_search(object: &Map<String, Value>) -> bool {
@@ -710,6 +719,22 @@ mod tests {
         let resolved = shape_native_request(&mut fast, false).unwrap();
         assert_eq!(resolved.model, "gpt-5.4");
         assert_eq!(fast["service_tier"], "priority");
+    }
+
+    #[test]
+    fn native_daybreak_request_carries_the_cyber_access_program() {
+        let mut body = request(json!({"model":"gpt-6-sol-daybreak","input":[]}));
+        let resolved = shape_native_request(&mut body, false).unwrap();
+        assert_eq!(resolved.model, "gpt-6-sol");
+        assert_eq!(body["access_programs"], json!({"cyber":"daybreak_blue"}));
+        assert!(body.get("service_tier").is_none());
+
+        let mut plain = request(json!({"model":"gpt-6-sol","input":[]}));
+        shape_native_request(&mut plain, false).unwrap();
+        assert!(plain.get("access_programs").is_none());
+
+        let mut unsupported = request(json!({"model":"gpt-6.2-sol-daybreak","input":[]}));
+        assert!(shape_native_request(&mut unsupported, false).is_err());
     }
 
     #[test]

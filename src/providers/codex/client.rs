@@ -3403,6 +3403,7 @@ mod tests {
             parallel_tool_calls: true,
             include: None,
             client_metadata: None,
+            access_programs: None,
             service_tier: None,
             prompt_cache_key: None,
             text: super::super::translate::request::ResponsesText {
@@ -5618,6 +5619,7 @@ mod tests {
             parallel_tool_calls: true,
             include: None,
             client_metadata: None,
+            access_programs: None,
             service_tier: None,
             prompt_cache_key: None,
             text: super::super::translate::request::ResponsesText {
