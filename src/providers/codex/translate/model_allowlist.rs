@@ -478,7 +478,11 @@ mod tests {
             tier_model_variants("gpt-6-astra"),
             ["gpt-6-astra-fast", "gpt-6-astra-ultrafast"]
         );
-        assert_eq!(tier_model_variants("gpt-6-sol"), ["gpt-6-sol-fast"]);
+        assert_eq!(
+            tier_model_variants("gpt-6-sol"),
+            ["gpt-6-sol-fast", "gpt-6-sol-daybreak"]
+        );
+        assert_eq!(tier_model_variants("gpt-6.2-sol"), ["gpt-6.2-sol-fast"]);
     }
 
     #[test]
