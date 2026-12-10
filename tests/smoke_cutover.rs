@@ -3771,6 +3771,7 @@ async fn check_noop_wakeup_completion(
     stream: bool,
     request: Value,
     accepted: bool,
+    expected_attempts: usize,
 ) {
     let _guard = env_lock();
     let _delay_guard = ZeroRetryDelayGuard::enable();
@@ -3827,7 +3828,7 @@ async fn check_noop_wakeup_completion(
     }
     assert_eq!(
         attempts.load(Ordering::SeqCst),
-        if accepted { 1 } else { 3 },
+        expected_attempts,
         "only acknowledged no-op silence may skip retries"
     );
     clear_all_continuations_for_tests();
@@ -3836,37 +3837,40 @@ async fn check_noop_wakeup_completion(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn smoke_codex_noop_wakeup_websocket_stream() {
-    check_noop_wakeup_completion("websocket", true, noop_wakeup_request(true), true).await;
+    check_noop_wakeup_completion("websocket", true, noop_wakeup_request(true), true, 1).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn smoke_codex_noop_wakeup_websocket_buffered() {
-    check_noop_wakeup_completion("websocket", false, noop_wakeup_request(false), true).await;
+    check_noop_wakeup_completion("websocket", false, noop_wakeup_request(false), true, 1).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn smoke_codex_noop_wakeup_http_stream() {
-    check_noop_wakeup_completion("http", true, noop_wakeup_request(true), true).await;
+    check_noop_wakeup_completion("http", true, noop_wakeup_request(true), true, 1).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn smoke_codex_noop_wakeup_http_buffered() {
-    check_noop_wakeup_completion("http", false, noop_wakeup_request(false), true).await;
+    check_noop_wakeup_completion("http", false, noop_wakeup_request(false), true, 1).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn smoke_codex_noop_wakeup_negative_controls() {
     for stream in [false, true] {
-        for (pointer, value) in [
-            ("/messages/2/content/0/is_error", json!(true)),
-            ("/messages/1/content/0/input/noop", json!(false)),
-            ("/messages/1/content/0/name", json!("Read")),
+        // A failed result is never silent. Other successful tool tails are not the
+        // strict no-op path: they get upstream's generic empty tool completion
+        // (#122/#218), accepted only after one full-context retry.
+        for (pointer, value, accepted, attempts) in [
+            ("/messages/2/content/0/is_error", json!(true), false, 3),
+            ("/messages/1/content/0/input/noop", json!(false), true, 2),
+            ("/messages/1/content/0/name", json!("Read"), true, 2),
         ] {
             let mut request = noop_wakeup_request(stream);
             // is_error is optional in the real request; insert it for this control.
             request["messages"][2]["content"][0]["is_error"] = json!(false);
             *request.pointer_mut(pointer).unwrap() = value;
-            check_noop_wakeup_completion("http", stream, request, false).await;
+            check_noop_wakeup_completion("http", stream, request, accepted, attempts).await;
         }
     }
 }

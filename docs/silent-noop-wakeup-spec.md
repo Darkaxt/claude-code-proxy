@@ -7,7 +7,10 @@ Authorization: already_authorized by the user's 2026-10-11 go-ahead.
 Thread Manager's successful `ScheduleWakeup(noop: true)` result explicitly
 said there was nothing more to do this turn. Codex returned successful empty
 terminal events; the proxy retried three times and surfaced a 503 twice.
-Do not broadly accept empty responses after arbitrary tools (upstream PR #122).
+Superseded 2026-12-10 (owner rule, "Fork purpose" in the maintenance spec): the
+fork now also adopts upstream's generic empty tool completion (PR #122, #218);
+see "Upstream empty tool completion (adopted)" below. This strict rule remains
+as the immediate, no-retry path for acknowledged no-op wakeups.
 
 ## Requirements and acceptance criteria
 
@@ -65,8 +68,22 @@ Do not broadly accept empty responses after arbitrary tools (upstream PR #122).
   needed. PR #178 proposes additional empty-retry logging; this build already
   records empty events, attempts and exhaustion.
 - Open PR #122 accepts repeated successful empty completions after generic
-  successful tool tails. That is broader than this task: retain our strict
-  acknowledged `ScheduleWakeup(noop: true)` condition instead.
+  successful tool tails. (2026-10-11 decision, superseded on 2026-12-10; see
+  below.)
+
+## Upstream empty tool completion (adopted 2026-12-10)
+
+Per the owner's fork-purpose rule, upstream v0.1.51's generic handling is
+adopted in the buffered and live HTTP/WebSocket paths: `tail_is_successful_tool_result`
+(every immediately preceding tool call has one matching successful result),
+the passive Claude Code telemetry `<system-reminder>` allowlist (#218), one
+full-context retry before an empty success is accepted, and an explicit
+`completed` response status. Transport failures reset the consecutive-empty
+count. The strict acknowledged `ScheduleWakeup(noop: true)` rule above is kept
+alongside it: it accepts the first empty completion without the extra upstream
+request, which upstream's path does not do, so the user-visible latency differs.
+Upstream's `tests/codex_empty_tool_completion.rs` is restored (Windows process
+environment only).
 
 Blockers: none. Tracked deferrals: none.
 
