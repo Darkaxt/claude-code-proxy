@@ -43,7 +43,21 @@ function Assert-ForkConsumers($M) {
     Assert-ForkHash $M.consumerReviewPath $M.consumerReviewSha256 'consumer_review_changed'
     $review=Get-Content -LiteralPath $M.consumerReviewPath -Raw | ConvertFrom-Json
     if (-not $review.reviewed -or @($review.unresolvedConsumers).Count) { throw 'consumer_review_unresolved' }
-    $clients=@(Get-Process -Name claude -ErrorAction SilentlyContinue)
+    # Revision (daybreak1): Claude clients run from the manifest's directClientRoots
+    # talk to Anthropic directly, not to this proxy, so they are not its consumers.
+    # Any of them holding a connection to the proxy is still refused below.
+    $all=@(Get-Process -Name claude -ErrorAction SilentlyContinue)
+    $direct=@($all | Where-Object { $p=$_.Path; $p -and @($M.directClientRoots | Where-Object { $p.StartsWith($_,[StringComparison]::OrdinalIgnoreCase) }).Count })
+    $clients=@($all | Where-Object { $_.Id -notin @($direct.Id) })
+    # Revision (idle1, 2026-12-10): with allowIdleProxyClients, running chatgpt-route clients are not a
+    # blocker. They hold only idle keepalives when the monitor shows no active request (checked below and
+    # again immediately before the stop); a reset keepalive is reconnected by the client's own retry.
+    if ($M.allowIdleProxyClients -eq $true) { $clients=@() }
+    $port=([Uri]$M.baseUri).Port
+    foreach ($connection in @(Get-NetTCPConnection -LocalPort $port -State Established -ErrorAction SilentlyContinue)) {
+        if (@(Get-NetTCPConnection -LocalPort $connection.RemotePort -RemotePort $port -State Established -ErrorAction SilentlyContinue |
+              Where-Object { $_.OwningProcess -in @($direct.Id) }).Count) { throw 'direct_client_uses_proxy' }
+    }
     Assert-ForkPausedClients $review $clients
     if ($clients.Count) {
         # A confirmed paused client may retain an idle loopback keepalive. Bind
@@ -74,6 +88,9 @@ function Read-ForkManifest([string]$Path) {
         if ($m[$key] -notmatch '^[a-fA-F0-9]{40}$') { throw "commit_required:$key" }
     }
     if (-not @($m.protectedFiles).Count) { throw 'protected_files_required' }
+    foreach ($root in @($m.directClientRoots)) {
+        if (-not $root -or -not [IO.Path]::IsPathFullyQualified($root) -or -not $root.EndsWith('\')) { throw 'direct_client_root' }
+    }
     Assert-ForkHash $m.candidateBinary $m.candidateSha256 'candidate_hash'
     if ((Get-ForkVersion $m.candidateBinary) -ne $m.version) { throw 'candidate_version' }
     Assert-ForkHash $m.verificationPath $m.verificationSha256 'verification_hash'
