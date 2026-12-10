@@ -3,6 +3,16 @@ title: Changelog
 description: Release notes for claude-code-proxy.
 ---
 
+## v0.1.51-pr158.stream1.catalog2.provenance1.noop1.recorder1.replan3.gzip1.daybreak1.std1 (2026-12-10)
+
+- Adopts upstream's empty tool completion handling (#122, #218): after a fully
+  resolved successful tool exchange, a repeated empty `completed` response ends
+  the turn after one full-context retry instead of failing with 503. The
+  fork's immediate `ScheduleWakeup(noop: true)` acceptance stays.
+- Streaming WebSocket close errors now include the close code and reason text,
+  as upstream does. The flight recorder still stores only the code and reason
+  length.
+
 ## v0.1.51-pr158.stream1.catalog2.provenance1.noop1.recorder1.replan3.gzip1.daybreak1 (2026-12-10)
 
 - ClaudeGPT fork build on upstream v0.1.51. Takes upstream's background-fork
