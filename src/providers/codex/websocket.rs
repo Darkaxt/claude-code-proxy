@@ -2473,9 +2473,11 @@ where
             }
             Some(Ok(Message::Pong(_))) | Some(Ok(Message::Frame(_))) => {}
             Some(Ok(Message::Close(frame))) => {
-                let mut error = missing_terminal_error();
+                // Same user-visible text as the buffered path (code and reason).
+                let mut error = missing_terminal_error_with_close(frame.as_ref());
                 if let Some(frame) = frame {
-                    // Preserve numeric close evidence, never the remote reason text.
+                    // Numeric-only prefix for the content-free flight recorder,
+                    // which parses the code and reason length and never the text.
                     error.message = format!(
                         "WebSocket close metadata: {} {} {}",
                         u16::from(frame.code),
@@ -4532,8 +4534,7 @@ mod tests {
         let stream_err = terminal
             .expect("expected terminal close error")
             .unwrap_err();
-        // Fork contract: the streaming path keeps numeric close evidence (code and
-        // reason length) but never the remote reason text.
+        // Fork: numeric-only prefix parsed by the content-free flight recorder.
         assert!(
             stream_err
                 .message
@@ -4544,11 +4545,12 @@ mod tests {
         assert!(
             stream_err
                 .message
-                .ends_with("WebSocket connection closed before terminal Codex response event"),
-            "unexpected stream suffix: {}",
+                .contains("WebSocket connection closed before terminal Codex response event"),
+            "unexpected stream message: {}",
             stream_err.message
         );
-        assert!(!stream_err.message.contains("bad frame"));
+        assert!(stream_err.message.contains("1002"));
+        assert!(stream_err.message.contains("bad frame"));
         assert_eq!(
             stream_err.detail.as_deref(),
             Some(WEBSOCKET_MISSING_TERMINAL_DETAIL)
