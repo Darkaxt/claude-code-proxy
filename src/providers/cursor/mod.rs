@@ -719,7 +719,6 @@ mod tests {
             provider: "cursor".to_string(),
             traffic: None,
             monitor: None,
-            notification_id: None,
         };
         let request = |last_user: serde_json::Value| -> MessagesRequest {
             serde_json::from_value(serde_json::json!({

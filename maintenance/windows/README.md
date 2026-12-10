@@ -192,9 +192,11 @@ The private JSON manifest has schema `claudegpt.fork_deployment.v1`. Supply:
   baseline hashes; unexpected changes refuse activation.
 - `protectedFiles`: objects with absolute `path` and `sha256`. For production,
   include proxy configuration, dynamic model catalog and client settings.
-- `recoverySkillPath` and `persistentScratch`: installed recovery instructions
-  and a persistent tool-owned directory on D: or E:. These are passed only to
-  the controlled launcher environment, not global user settings.
+- `persistentScratch`: a persistent tool-owned directory on D: or E:, passed
+  only to the controlled launcher environment, not global user settings.
+- `recoverySkillPath` (optional since std2): binaries from std2 on do not read
+  it. When given, it must exist and is still passed to the launcher so a
+  rollback to an older binary keeps its environment.
 - `requiredModelIds`: catalog entries that must be present after activation.
 - `rollbackDirectory`: a new exact recovery directory for this activation.
   The transaction stores one matching executable/provenance pair and restore

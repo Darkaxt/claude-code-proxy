@@ -1,5 +1,12 @@
 # Policy-interruption replanning and approach ledger
 
+> **Superseded (2026-12-10, std2).** The owner's rule: "I only care about these
+> repos because the make Claude CLI more user friendly leaving all the rejection
+> logic in the server. Anything beside that should be standard." and "I don't
+> think anything non deterministic should be final, server rejections are not
+> final they change with time and randomness". The behaviour described here was
+> removed; server rejections follow upstream. Kept for history only.
+
 ## Authorized scope and requirements
 
 The user approved generic safe replanning with an approach ledger, not automatic

@@ -983,7 +983,7 @@ pub fn codex_transport() -> CodexTransport {
     if codex_request_compression() {
         return CodexTransport::Http;
     }
-    CodexTransport::WebSocket
+    CodexTransport::Auto
 }
 
 /// How long an HTTP-transport request waits for the Codex response headers.
@@ -1266,11 +1266,11 @@ mod tests {
     }
 
     #[test]
-    fn codex_transport_defaults_to_websocket() {
+    fn codex_transport_defaults_to_auto() {
         let _guard = ENV_LOCK.lock().unwrap();
         let config = tempfile::TempDir::new().unwrap();
         let _env = isolated_env(&config);
-        assert_eq!(codex_transport(), CodexTransport::WebSocket);
+        assert_eq!(codex_transport(), CodexTransport::Auto);
     }
 
     #[test]
@@ -1292,21 +1292,21 @@ mod tests {
     }
 
     #[test]
-    fn codex_transport_invalid_env_falls_back_to_websocket() {
+    fn codex_transport_invalid_env_falls_back_to_auto() {
         let _guard = ENV_LOCK.lock().unwrap();
         let config = tempfile::TempDir::new().unwrap();
         let _env = isolated_env(&config);
         let _transport = EnvGuard::set("CCP_CODEX_TRANSPORT", "invalid");
-        assert_eq!(codex_transport(), CodexTransport::WebSocket);
+        assert_eq!(codex_transport(), CodexTransport::Auto);
     }
 
     #[test]
-    fn codex_transport_empty_env_falls_back_to_websocket() {
+    fn codex_transport_empty_env_falls_back_to_auto() {
         let _guard = ENV_LOCK.lock().unwrap();
         let config = tempfile::TempDir::new().unwrap();
         let _env = isolated_env(&config);
         let _transport = EnvGuard::set("CCP_CODEX_TRANSPORT", "");
-        assert_eq!(codex_transport(), CodexTransport::WebSocket);
+        assert_eq!(codex_transport(), CodexTransport::Auto);
     }
 
     #[test]
@@ -1341,7 +1341,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_transport_invalid_or_empty_file_falls_back_to_websocket() {
+    fn codex_transport_invalid_or_empty_file_falls_back_to_auto() {
         let _guard = ENV_LOCK.lock().unwrap();
         let config = tempfile::TempDir::new().unwrap();
         let _env = isolated_env(&config);
@@ -1351,7 +1351,7 @@ mod tests {
                 serde_json::json!({"codex": {"transport": value}}).to_string(),
             )
             .unwrap();
-            assert_eq!(codex_transport(), CodexTransport::WebSocket);
+            assert_eq!(codex_transport(), CodexTransport::Auto);
         }
     }
 
@@ -1652,7 +1652,6 @@ mod tests {
         let _env = isolated_env(&config);
 
         assert!(!codex_request_compression());
-        assert_eq!(codex_transport(), CodexTransport::WebSocket);
         {
             let _enabled_env = EnvGuard::set("CCP_CODEX_REQUEST_COMPRESSION", "on");
             assert!(codex_request_compression());
@@ -1668,12 +1667,8 @@ mod tests {
             let _transport_env = EnvGuard::set("CCP_CODEX_TRANSPORT", "auto");
             assert_eq!(codex_transport(), CodexTransport::Auto);
         }
-        {
-            let _transport_env = EnvGuard::set("CCP_CODEX_TRANSPORT", "websocket");
-            assert_eq!(codex_transport(), CodexTransport::WebSocket);
-        }
         let _disabled_env = EnvGuard::set("CCP_CODEX_REQUEST_COMPRESSION", "false");
         assert!(!codex_request_compression());
-        assert_eq!(codex_transport(), CodexTransport::WebSocket);
+        assert_eq!(codex_transport(), CodexTransport::Auto);
     }
 }

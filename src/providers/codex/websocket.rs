@@ -253,7 +253,6 @@ impl WebSocketProxyConfig {
             detail: None,
             retry_after: None,
             usage_limit: None,
-            cyber_policy: false,
             origin: CodexErrorOrigin::WebSocketHandshake,
         })?;
         if !http_url.starts_with("https://") {
@@ -794,7 +793,6 @@ pub(super) async fn codex_websocket_request(
         detail: None,
         retry_after: None,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocketHandshake,
     })?;
     let body_json = serde_json::to_string(body_value).unwrap_or_default();
@@ -883,7 +881,6 @@ pub(super) async fn codex_websocket_request(
                 detail: None,
                 retry_after: None,
                 usage_limit: None,
-                cyber_policy: false,
                 origin: CodexErrorOrigin::WebSocket,
             }
         })?;
@@ -923,7 +920,6 @@ pub(super) async fn codex_websocket_request(
             detail: Some("previous_response_not_found".to_string()),
             retry_after: None,
             usage_limit: None,
-            cyber_policy: false,
             origin: CodexErrorOrigin::WebSocket,
         });
     }
@@ -1025,7 +1021,6 @@ pub(super) async fn prepare_codex_websocket(
         detail: None,
         retry_after: None,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocketHandshake,
     })?;
     let requires_origin = continuation
@@ -1078,7 +1073,6 @@ fn pooled_validation_error(detail: String) -> CodexError {
         detail: None,
         retry_after: None,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocketHandshake,
     }
 }
@@ -1141,7 +1135,6 @@ pub(super) fn start_codex_websocket_events(
                     detail: None,
                     retry_after: None,
                     usage_limit: None,
-                    cyber_policy: false,
                     origin: CodexErrorOrigin::WebSocket,
                 }))
                 .await;
@@ -1192,7 +1185,6 @@ pub(super) async fn codex_websocket_event_stream(
         detail: Some(error.to_string()),
         retry_after: None,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocketHandshake,
     })?;
     let ready = prepare_codex_websocket(
@@ -1222,7 +1214,6 @@ fn continuation_socket_missing_error() -> CodexError {
         detail: Some(WEBSOCKET_CONTINUATION_SOCKET_MISSING_DETAIL.to_string()),
         retry_after: None,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocketHandshake,
     }
 }
@@ -1251,7 +1242,6 @@ fn missing_terminal_error_with_close(
         detail: Some(WEBSOCKET_MISSING_TERMINAL_DETAIL.to_string()),
         retry_after: None,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocket,
     }
 }
@@ -1263,7 +1253,6 @@ fn response_start_timeout_error(timeout_ms: u64) -> CodexError {
         detail: Some(WEBSOCKET_RESPONSE_START_TIMEOUT_DETAIL.to_string()),
         retry_after: None,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocket,
     }
 }
@@ -1382,7 +1371,6 @@ fn websocket_protocol_error(message: &str) -> CodexError {
         detail: None,
         retry_after: None,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocketHandshake,
     }
 }
@@ -1516,7 +1504,6 @@ fn reqwest_handshake_error(error: reqwest::Error) -> CodexError {
         detail: proxy_tunnel_rejected.then(|| WEBSOCKET_PROXY_TUNNEL_REJECTED_DETAIL.to_string()),
         retry_after: None,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocketHandshake,
     }
 }
@@ -1614,7 +1601,6 @@ fn tunnel_error(status: u16, retry_after: Option<String>) -> CodexError {
         },
         retry_after,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocketHandshake,
     }
 }
@@ -1626,7 +1612,6 @@ fn invalid_tunnel_response(message: &str) -> CodexError {
         detail: Some(WEBSOCKET_PROXY_TUNNEL_REJECTED_DETAIL.to_string()),
         retry_after: None,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocketHandshake,
     }
 }
@@ -1693,7 +1678,6 @@ async fn establish_connect_tunnel(
         detail: None,
         retry_after: None,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocketHandshake,
     })?;
 
@@ -1753,7 +1737,6 @@ async fn tls_connect(
             detail: None,
             retry_after: None,
             usage_limit: None,
-            cyber_policy: false,
             origin: CodexErrorOrigin::WebSocketHandshake,
         })?;
     Ok(Box::new(stream))
@@ -1781,7 +1764,6 @@ async fn connect_to_http_proxy(
             detail: None,
             retry_after: None,
             usage_limit: None,
-            cyber_policy: false,
             origin: CodexErrorOrigin::WebSocketHandshake,
         })?;
     let stream: BoxedWebSocketIo = Box::new(stream);
@@ -1816,10 +1798,6 @@ fn websocket_destination(url: &str) -> Result<(String, String), CodexError> {
 fn tungstenite_handshake_error(error: tokio_tungstenite::tungstenite::Error) -> CodexError {
     if let tokio_tungstenite::tungstenite::Error::Http(response) = error {
         let status = response.status().as_u16();
-        let cyber_policy = response
-            .body()
-            .as_deref()
-            .is_some_and(super::events::body_has_cyber_policy);
         let retry_after = response
             .headers()
             .get(http::header::RETRY_AFTER)
@@ -1831,7 +1809,6 @@ fn tungstenite_handshake_error(error: tokio_tungstenite::tungstenite::Error) -> 
             detail: Some(GENERIC_HANDSHAKE_ERROR_DETAIL.to_string()),
             retry_after,
             usage_limit: None,
-            cyber_policy,
             origin: CodexErrorOrigin::WebSocketHandshake,
         };
     }
@@ -1841,7 +1818,6 @@ fn tungstenite_handshake_error(error: tokio_tungstenite::tungstenite::Error) -> 
         detail: None,
         retry_after: None,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocketHandshake,
     }
 }
@@ -1855,7 +1831,7 @@ impl ConnectAttemptError {
     fn is_origin_forbidden(&self) -> bool {
         matches!(
             self,
-            Self::Origin(error) if !error.cyber_policy && error.status == http::StatusCode::FORBIDDEN.as_u16()
+            Self::Origin(error) if error.status == http::StatusCode::FORBIDDEN.as_u16()
         )
     }
 
@@ -1916,7 +1892,6 @@ async fn connect_via_http_upgrade(
         detail: None,
         retry_after: None,
         usage_limit: None,
-        cyber_policy: false,
         origin: CodexErrorOrigin::WebSocketHandshake,
     })?;
     let websocket_key = generate_key();
@@ -1956,7 +1931,6 @@ async fn connect_via_http_upgrade(
             detail: Some(detail),
             retry_after,
             usage_limit: None,
-            cyber_policy: false,
             origin: CodexErrorOrigin::WebSocketHandshake,
         });
     }
@@ -2166,7 +2140,6 @@ where
                         detail: None,
                         retry_after: None,
                         usage_limit: None,
-                        cyber_policy: false,
                         origin: CodexErrorOrigin::WebSocket,
                     });
                 }
@@ -2192,7 +2165,6 @@ where
                         detail: None,
                         retry_after: None,
                         usage_limit: None,
-                        cyber_policy: false,
                         origin: CodexErrorOrigin::WebSocket,
                     }
                 } else {
@@ -2207,7 +2179,6 @@ where
                     detail: Some(WEBSOCKET_KEEPALIVE_FAILURE_DETAIL.to_string()),
                     retry_after: None,
                     usage_limit: None,
-                    cyber_policy: false,
                     origin: CodexErrorOrigin::WebSocket,
                 });
             }
@@ -2267,7 +2238,6 @@ where
                     detail: None,
                     retry_after: None,
                     usage_limit: None,
-                    cyber_policy: false,
                     origin: CodexErrorOrigin::WebSocket,
                 });
             }
@@ -2300,7 +2270,6 @@ where
                     detail: None,
                     retry_after: None,
                     usage_limit: None,
-                    cyber_policy: false,
                     origin: CodexErrorOrigin::WebSocket,
                 });
             }
@@ -2351,7 +2320,6 @@ where
                             detail: None,
                             retry_after: None,
                             usage_limit: None,
-                            cyber_policy: false,
                             origin: CodexErrorOrigin::WebSocket,
                         }
                     } else {
@@ -2378,7 +2346,6 @@ where
                             detail: None,
                             retry_after: None,
                             usage_limit: None,
-                            cyber_policy: false,
                             origin: CodexErrorOrigin::WebSocket,
                         }
                     } else {
@@ -2393,7 +2360,6 @@ where
                         detail: None,
                         retry_after: None,
                         usage_limit: None,
-                        cyber_policy: false,
                         origin: CodexErrorOrigin::WebSocket,
                     }));
                     break;
@@ -2441,7 +2407,6 @@ where
                             detail: Some("previous_response_not_found".to_string()),
                             retry_after: None,
                             usage_limit: None,
-                            cyber_policy: false,
                             origin: CodexErrorOrigin::WebSocket,
                         }));
                     } else {
@@ -2463,7 +2428,6 @@ where
                     detail: None,
                     retry_after: None,
                     usage_limit: None,
-                    cyber_policy: false,
                     origin: CodexErrorOrigin::WebSocket,
                 }));
                 break;
@@ -2499,7 +2463,6 @@ where
                     detail: None,
                     retry_after: None,
                     usage_limit: None,
-                    cyber_policy: false,
                     origin: CodexErrorOrigin::WebSocket,
                 }));
                 break;
@@ -2628,7 +2591,6 @@ mod tests {
             detail: None,
             retry_after: None,
             usage_limit: None,
-            cyber_policy: false,
             origin: CodexErrorOrigin::WebSocketHandshake,
         }
     }
@@ -2916,7 +2878,6 @@ mod tests {
                             detail: Some("second-detail".to_string()),
                             retry_after: Some("7".to_string()),
                             usage_limit: None,
-                            cyber_policy: false,
                             origin: CodexErrorOrigin::WebSocketHandshake,
                         }))
                     }
@@ -3658,7 +3619,6 @@ mod tests {
             }
         });
         let context = RequestContext {
-            notification_id: None,
             req_id: "terminal-order-request".to_string(),
             session_id: Some("header-session-is-not-pool-owner".to_string()),
             session_seq: None,

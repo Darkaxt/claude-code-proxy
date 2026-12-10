@@ -3,6 +3,23 @@ title: Changelog
 description: Release notes for claude-code-proxy.
 ---
 
+## v0.1.51-pr158.stream1.catalog2.provenance1.noop1.recorder1.gzip1.daybreak1.std2 (2026-12-10)
+
+- Server rejections follow upstream again. The fork no longer classifies
+  response text as a cybersecurity refusal, no longer marks `cyber_policy`
+  errors as non-retryable beyond upstream (`x-should-retry`, skipped token
+  refresh, blocked HTTP fallback), and no longer attaches replanning notices
+  (`replan3`, `replanning-pending.json`, `x-clodex-notification-id`,
+  `CCP_APPROACH_RECOVERY_SKILL_PATH`). The flight recorder still records the
+  upstream error code, without content.
+- The default Codex transport is upstream's `auto` again. The fork's bounded
+  pre-output WebSocket recovery and HTTP fallback now also apply to `auto`.
+- Auto-review classifier routing, the alias list (`claude-fable-5-1` removed)
+  and the `request_failed` log level match upstream.
+- The Windows deployer accepts manifests without `recoverySkillPath`.
+- Kept: the bundled model catalog with `-daybreak` ids (`catalog2`), because
+  upstream's catalog would drop the five live `-daybreak` ids.
+
 ## v0.1.51-pr158.stream1.catalog2.provenance1.noop1.recorder1.replan3.gzip1.daybreak1.std1 (2026-12-10)
 
 - Adopts upstream's empty tool completion handling (#122, #218): after a fully

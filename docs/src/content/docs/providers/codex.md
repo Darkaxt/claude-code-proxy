@@ -105,10 +105,9 @@ and quota accounting depend on the upstream subscription; this setting is opt-in
 
 ## Transport and continuation
 
-This fork defaults to `websocket`, retaining its bounded pre-output HTTP recovery.
-Requests that emitted downstream model content are never replayed over HTTP.
-Explicit `auto` and `http` selections remain available. Upstream's new implicit
-`auto` default does not change this fork's configuration contract.
+`auto` is the default transport: it uses WebSocket with HTTP SSE fallback only when setup fails before a request is sent. Set `CCP_CODEX_TRANSPORT=websocket` for WebSocket-only behavior, or `http` for HTTP SSE. A failure after a request is sent does not trigger HTTP replay.
+
+This fork adds a bounded pre-output recovery to `auto` and `websocket`: when WebSocket retries are exhausted before any downstream model content, the request is retried once over HTTP. Requests that emitted downstream model content are never replayed.
 
 On the HTTP transport, the proxy waits five minutes for the response headers before failing the request. Codex withholds the response head until the model produces its first output, so a large request to a high-effort model can hold it for minutes. `CCP_CODEX_HEADER_TIMEOUT_MS` or `codex.headerTimeoutMs` changes that bound.
 

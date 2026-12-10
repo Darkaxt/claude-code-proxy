@@ -4,7 +4,7 @@ param([Parameter(Mandatory)][string]$FixtureRoot,
       [Parameter(Mandatory)][string]$CandidateBinary,
       [Parameter(Mandatory)][string]$VerificationPath,
       [Parameter(Mandatory)][string]$SupervisorScript,
-      [Parameter(Mandatory)][string]$RecoverySkillPath)
+      [string]$RecoverySkillPath)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'deploy-fork.ps1')
 function Assert-Test($Condition, $Message) { if (-not $Condition) { throw $Message } }
@@ -37,10 +37,12 @@ $manifest=[ordered]@{
     sourceRepositoryPath=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
     verificationPath=$VerificationPath; verificationSha256=(Get-FileHash $VerificationPath).Hash
     expectedInstalledHash=$oldHash; expectedInstalledBuildInfoHash=(Get-FileHash (Join-Path $install 'build-info.json')).Hash
-    recoverySkillPath=$RecoverySkillPath; requiredModelIds=@('gpt-6.1-sol-fast')
+    requiredModelIds=@('gpt-6.1-sol-fast')
     protectedFiles=@(@{path=(Join-Path $config 'config.json');sha256=(Get-FileHash (Join-Path $config 'config.json')).Hash})
     consumerReviewPath=$review; consumerReviewSha256=(Get-FileHash $review).Hash
 }
+# Optional since std2: omit it to exercise a manifest without the recovery skill.
+if ($RecoverySkillPath) { $manifest['recoverySkillPath']=$RecoverySkillPath }
 $manifestPath=Join-Path $FixtureRoot 'manifest.json'
 $owned=$null
 try {

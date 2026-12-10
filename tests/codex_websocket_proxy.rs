@@ -357,7 +357,7 @@ async fn check_transport_policy(
             );
         }
         assert!(captured.iter().any(|request| request == "response.create"));
-    } else if transport.is_none() || transport == Some("websocket") {
+    } else if transport == Some("websocket") {
         if stream {
             // The fork commits streaming headers before upstream preparation;
             // the visible SSE error is authoritative after that boundary.
@@ -652,7 +652,7 @@ async fn codex_websocket_inherits_environment_proxy_configuration() {
 }
 
 #[tokio::test]
-async fn codex_default_transport_keeps_websocket_and_semantic_output_replay_guards() {
+async fn codex_default_transport_falls_back_before_send_but_not_in_flight() {
     let _env_lock = ENV_LOCK.lock().await;
     let config_dir = TempDir::new().unwrap();
     write_codex_auth(config_dir.path());

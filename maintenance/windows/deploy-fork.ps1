@@ -77,9 +77,12 @@ function Read-ForkManifest([string]$Path) {
     $m=Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable
     if ($m.schema -ne 'claudegpt.fork_deployment.v1') { throw 'manifest_schema' }
     foreach ($key in @('installDirectory','configDirectory','logDirectory','persistentScratch','rollbackDirectory',
-            'receiptPath','candidateBinary','verificationPath','recoverySkillPath','consumerReviewPath','sourceRepositoryPath')) {
+            'receiptPath','candidateBinary','verificationPath','consumerReviewPath','sourceRepositoryPath')) {
         if (-not $m[$key] -or -not [IO.Path]::IsPathFullyQualified($m[$key])) { throw "absolute_path_required:$key" }
     }
+    # Optional since std2 (the proxy no longer reads it); still honoured so a
+    # rollback to an older binary keeps the launch environment it was built for.
+    if ($m.recoverySkillPath -and -not [IO.Path]::IsPathFullyQualified($m.recoverySkillPath)) { throw 'absolute_path_required:recoverySkillPath' }
     if ($m.persistentScratch -notmatch '^[DE]:[\\/]') { throw 'persistent_scratch_must_be_on_D_or_E' }
     $uri=[Uri]$m.baseUri
     if ($uri.Scheme -ne 'http' -or $uri.Host -ne '127.0.0.1') { throw 'loopback_endpoint_required' }
@@ -100,7 +103,7 @@ function Read-ForkManifest([string]$Path) {
         $proof.integrated_upstream_commit -ne $m.integratedUpstreamCommit) { throw 'verification_incomplete' }
     $sourceTree=(& git -C $m.sourceRepositoryPath rev-parse ($m.sourceCommit+'^{tree}')).Trim()
     if ($LASTEXITCODE -ne 0 -or $sourceTree -ne $proof.source_tree) { throw 'runtime_source_tree_mismatch' }
-    if (-not (Test-Path -LiteralPath $m.recoverySkillPath -PathType Leaf)) { throw 'recovery_skill_missing' }
+    if ($m.recoverySkillPath -and -not (Test-Path -LiteralPath $m.recoverySkillPath -PathType Leaf)) { throw 'recovery_skill_missing' }
     Assert-ForkHash (Join-Path $m.installDirectory 'claude-code-proxy.exe') $m.expectedInstalledHash 'installed_hash_changed'
     Assert-ForkHash (Join-Path $m.installDirectory 'build-info.json') $m.expectedInstalledBuildInfoHash 'installed_provenance_changed'
     Assert-ForkProtected $m
@@ -197,7 +200,8 @@ function Start-ForkSupervisor($M) {
         $info.ArgumentList.Add('-ExistingProcessName'); $info.ArgumentList.Add($M.existingProcessName)
     }
     $info.Environment['TEMP']=$M.persistentScratch; $info.Environment['TMP']=$M.persistentScratch
-    $info.Environment['CCP_APPROACH_RECOVERY_SKILL_PATH']=$M.recoverySkillPath
+    if ($M.recoverySkillPath) { $info.Environment['CCP_APPROACH_RECOVERY_SKILL_PATH']=$M.recoverySkillPath }
+    else { [void]$info.Environment.Remove('CCP_APPROACH_RECOVERY_SKILL_PATH') }
     # The server emits its listener-ready event only after binding. The existing
     # supervisor records content-free stderr categories, waking the observer.
     $info.Environment['CCP_LOG_STDERR']='1'
@@ -277,7 +281,7 @@ function Invoke-ForkDeployment([string]$Path,[switch]$Apply) {
         Assert-ForkProtected $m
         Assert-ForkHash $m.candidateBinary $m.candidateSha256 'candidate_changed_before_copy'
         Copy-Item -LiteralPath $m.candidateBinary -Destination $exe -Force
-        $provenance=[ordered]@{version=$m.version;sha256=$m.candidateSha256;sourceCommit=$m.sourceCommit;integratedUpstreamCommit=$m.integratedUpstreamCommit;sourceRepository='https://github.com/Darkaxt/claude-code-proxy';sourceStatus='verified-fork-commit';buildKind='fork';verificationEvidence=$m.verificationPath;deploymentEnvironment=@{CCP_APPROACH_RECOVERY_SKILL_PATH=$m.recoverySkillPath};status='activation_in_progress'}
+        $provenance=[ordered]@{version=$m.version;sha256=$m.candidateSha256;sourceCommit=$m.sourceCommit;integratedUpstreamCommit=$m.integratedUpstreamCommit;sourceRepository='https://github.com/Darkaxt/claude-code-proxy';sourceStatus='verified-fork-commit';buildKind='fork';verificationEvidence=$m.verificationPath;deploymentEnvironment=$(if ($m.recoverySkillPath) { @{CCP_APPROACH_RECOVERY_SKILL_PATH=$m.recoverySkillPath} } else { @{} });status='activation_in_progress'}
         $provenance | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $buildInfo
         $replacement=Start-ForkSupervisor $m
         $new=Wait-ForkReady $m $replacement $m.requiredModelIds $m.candidateSha256 $m.version

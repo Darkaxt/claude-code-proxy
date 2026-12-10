@@ -130,6 +130,9 @@ impl Recorder {
             ) => name,
             _ => "other",
         };
+        let error_code = events::event_error(payload)
+            .and_then(|error| error.get("code"))
+            .and_then(Value::as_str);
         let event = json!({
             "elapsed_ms":self.started.elapsed().as_millis() as u64,
             "type":name, "kind":format!("{kind:?}"),
@@ -140,8 +143,9 @@ impl Recorder {
             "input_tokens":payload.pointer("/response/usage/input_tokens").and_then(Value::as_u64),
             "output_tokens":payload.pointer("/response/usage/output_tokens").and_then(Value::as_u64),
             "cached_tokens":payload.pointer("/response/usage/input_tokens_details/cached_tokens").and_then(Value::as_u64),
-            "cyber_policy":events::classify_event_failure(payload).is_some_and(|failure|failure.cyber_policy),
-            "error_code":match events::event_error(payload).and_then(|error|error.get("code")).and_then(Value::as_str) {
+            // Upstream's explicit code only; the message text is never classified.
+            "cyber_policy":error_code == Some("cyber_policy"),
+            "error_code":match error_code {
                 Some(code @ ("cyber_policy" | "context_length_exceeded" | "rate_limit_exceeded" | "server_error" | "overloaded" | "invalid_request_error" | "previous_response_not_found" | "model_not_found" | "insufficient_quota")) => code,
                 Some(_) => "other", None => "none",
             },
@@ -388,7 +392,7 @@ mod tests {
         assert_eq!(doc["events"][0]["error_code"], "cyber_policy");
         assert_eq!(doc["events"][1]["error_code"], "other");
         for index in 0..4 {
-            assert_eq!(doc["events"][index]["cyber_policy"], index < 2);
+            assert_eq!(doc["events"][index]["cyber_policy"], index == 0);
         }
         assert!(!doc.to_string().contains("PRIVATE_CANARY"));
     }

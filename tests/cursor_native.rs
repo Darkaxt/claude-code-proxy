@@ -898,7 +898,6 @@ async fn cursor_provider_handle_messages_returns_anthropic_json() {
     .unwrap();
 
     let ctx = RequestContext {
-        notification_id: None,
         req_id: "test-req".into(),
         session_id: None,
         session_seq: None,
@@ -1566,7 +1565,6 @@ async fn interrupted_turn_starts_a_new_conversation() {
                 provider: "cursor".to_string(),
                 traffic: None,
                 monitor: None,
-                notification_id: None,
             },
         )
         .await;
@@ -2097,7 +2095,6 @@ async fn collect_sse(
                 req_id: format!("test-{session_id}"),
                 session_id: Some(session_id.to_string()),
                 session_seq: None,
-                notification_id: None,
                 provider: "cursor".to_string(),
                 traffic: None,
                 monitor: None,
