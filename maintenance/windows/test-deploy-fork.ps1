@@ -27,12 +27,13 @@ $review = Join-Path $FixtureRoot 'consumer-review.json'
 @{unresolvedConsumers=@();scope='isolated fictional fixture; no inference';reviewed=$true} | ConvertTo-Json | Set-Content $review
 $version=(& $CandidateBinary --version).Trim().Split(' ',2)[1]
 $instance='ClaudeGPTFixture-'+[Guid]::NewGuid().ToString('N')
+$fixtureVerification=Get-Content -LiteralPath $VerificationPath -Raw | ConvertFrom-Json
 $manifest=[ordered]@{
     schema='claudegpt.fork_deployment.v1'; installDirectory=$install; configDirectory=$config; logDirectory=$logs
     persistentScratch=(Join-Path $FixtureRoot 'persistent'); instanceName=$instance; existingProcessName=$instance; baseUri="http://127.0.0.1:$port"
     rollbackDirectory=(Join-Path $FixtureRoot 'rollback'); receiptPath=(Join-Path $FixtureRoot 'receipt.json')
     candidateBinary=$CandidateBinary; candidateSha256=(Get-FileHash $CandidateBinary).Hash; version=$version
-    sourceCommit='191752f7d5f89a8951af43b2d289298d1540e4a2'; integratedUpstreamCommit='5261067510fd00dd5efcadab3ecf79b8e02b4f80'
+    sourceCommit=$fixtureVerification.source_commit; integratedUpstreamCommit=$fixtureVerification.integrated_upstream_commit
     sourceRepositoryPath=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
     verificationPath=$VerificationPath; verificationSha256=(Get-FileHash $VerificationPath).Hash
     expectedInstalledHash=$oldHash; expectedInstalledBuildInfoHash=(Get-FileHash (Join-Path $install 'build-info.json')).Hash
@@ -54,7 +55,7 @@ try {
     try { Invoke-ForkDeployment $manifestPath -Apply; throw 'Expected rejection.' } catch {
         Assert-Test ($_.Exception.Message -match 'runtime_source_tree_mismatch') 'Source binding test failed for an unrelated reason.'
     }
-    $manifest.sourceCommit='191752f7d5f89a8951af43b2d289298d1540e4a2'
+    $manifest.sourceCommit=$fixtureVerification.source_commit
     $manifest.candidateSha256='0'*64
     $manifest | ConvertTo-Json -Depth 8 | Set-Content $manifestPath
     try { Invoke-ForkDeployment $manifestPath -Apply; throw 'Expected rejection.' } catch {
@@ -66,7 +67,7 @@ try {
     $manifest.consumerReviewSha256=(Get-FileHash $review).Hash
     $manifest | ConvertTo-Json -Depth 8 | Set-Content $manifestPath
     try { Invoke-ForkDeployment $manifestPath -Apply; throw 'Expected rejection.' } catch {
-        Assert-Test ($_.Exception.Message -match 'consumer_review') 'Consumer refusal failed for an unrelated reason.'
+        Assert-Test ($_.Exception.Message -match 'consumer_review') "Consumer refusal failed for an unrelated reason: $($_.Exception.Message)"
     }
     Assert-Test ((Get-ForkIdentity $manifest).child.Id -eq $identity.child.Id) 'Consumer refusal stopped service.'
     @{unresolvedConsumers=@();reviewed=$true;scope='isolated fixture'} | ConvertTo-Json | Set-Content $review

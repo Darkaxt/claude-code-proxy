@@ -88,7 +88,7 @@ function Read-ForkManifest([string]$Path) {
         if ($m[$key] -notmatch '^[a-fA-F0-9]{40}$') { throw "commit_required:$key" }
     }
     if (-not @($m.protectedFiles).Count) { throw 'protected_files_required' }
-    foreach ($root in @($m.directClientRoots)) {
+    foreach ($root in @($m.directClientRoots | Where-Object { $null -ne $_ })) {
         if (-not $root -or -not [IO.Path]::IsPathFullyQualified($root) -or -not $root.EndsWith('\')) { throw 'direct_client_root' }
     }
     Assert-ForkHash $m.candidateBinary $m.candidateSha256 'candidate_hash'
@@ -123,7 +123,31 @@ function Get-ForkIdentity($M,[switch]$AllowAbsent) {
         $parentRow.CommandLine.IndexOf($script,[StringComparison]::OrdinalIgnoreCase) -lt 0) { throw 'supervisor_ownership_mismatch' }
     [pscustomobject]@{child=$child;supervisor=$parent;childStarted=$child.StartTime.ToUniversalTime().ToString('o');supervisorStarted=$parent.StartTime.ToUniversalTime().ToString('o')}
 }
+function Clear-ForkStdHandleInheritance {
+    # Process.Start without shell execute inherits every inheritable handle, including the caller's
+    # stdout/stderr pipe. The long-lived supervisor would then hold that pipe open, and a caller reading
+    # the deploy output (Reframe's watcher, `| tail`) would never see EOF. The supervisor needs no
+    # console streams (its logon start uses none), so keep ours out of it.
+    if (-not ('ForkStdHandles' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class ForkStdHandles {
+    [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr GetStdHandle(int which);
+    [DllImport("kernel32.dll", SetLastError=true)] static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
+    public static void ClearInheritance() {
+        foreach (int which in new[] { -10, -11, -12 }) {
+            IntPtr handle = GetStdHandle(which);
+            if (handle != IntPtr.Zero && handle != new IntPtr(-1)) SetHandleInformation(handle, 1, 0);
+        }
+    }
+}
+'@
+    }
+    [ForkStdHandles]::ClearInheritance()
+}
 function Initialize-ForkWake {
+    Clear-ForkStdHandleInheritance
     if ('ForkDeploymentWake' -as [type]) { return }
     Add-Type -TypeDefinition @'
 using System;
