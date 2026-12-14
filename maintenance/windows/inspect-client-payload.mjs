@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { body, digest, overrideForCommunity } from './adapt-client-authorization.mjs';
-import { reviewed as protectiveFragments } from './restore-protective-prompts.mjs';
+import { protectiveTextPresent } from './restore-protective-prompts.mjs';
 
 const release = path.resolve(process.argv[2]);
 const m = JSON.parse(await fs.readFile(path.join(release, 'candidate.json'), 'utf8'));
@@ -32,8 +32,7 @@ const checks = {
     (content.includes(authorization) || content.includes(JSON.stringify(authorization).slice(1, -1))),
   staleSharedStateReconfirmationAbsent: !content.includes('If the target, destination, payload, or relevant shared state changes after confirmation, that confirmation no longer applies.'),
   staleBlanketSharedStateGateAbsent: !content.includes('and before any action that mutates shared or collaborator-visible state, production, or a third-party system'),
-  protectivePromptsRestored: Object.values(protectiveFragments).every(({ stock }) =>
-    content.includes(stock) || content.includes(JSON.stringify(stock).slice(1, -1))),
+  protectivePromptsRestored: protectiveTextPresent(content),
   pristineLiteralStubsUnselected: literals.excluded.every(item => !selected.has(item.id)),
 };
 const sampleOverrides = [];
