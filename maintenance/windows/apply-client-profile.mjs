@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { adaptClientAuthorization } from './adapt-client-authorization.mjs';
 import { excludePristineLiterals } from './exclude-client-pristine-literals.mjs';
+import { restoreProtectivePrompts } from './restore-protective-prompts.mjs';
 import { excludeLoopOverlaps } from './exclude-client-loop-overlaps.mjs';
 
 const release = path.resolve(process.argv[2] ?? '');
@@ -13,6 +14,7 @@ const manifest = JSON.parse(await fs.readFile(path.join(release, 'candidate.json
 if (manifest.schema !== 'claudegpt.client_candidate.v1') throw new Error('Invalid candidate');
 // Refuse intervening user edits or unreviewed upstream drift before patching.
 await adaptClientAuthorization(release);
+await restoreProtectivePrompts(release);
 await excludePristineLiterals(release);
 process.env.TWEAKCC_CONFIG_DIR = manifest.profile;
 process.env.TWEAKCC_CC_INSTALLATION_PATH = manifest.candidateBinary;

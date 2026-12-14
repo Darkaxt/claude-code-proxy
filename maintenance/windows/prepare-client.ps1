@@ -79,6 +79,7 @@ try {
     }
     Write-Json $inputs (Join-Path $ReleaseDirectory 'candidate.json')
     Invoke-Logged $node @((Join-Path $PSScriptRoot 'adapt-client-authorization.mjs'),$ReleaseDirectory) (Join-Path $ReleaseDirectory 'authorization-adaptation.log')
+    Invoke-Logged $node @((Join-Path $PSScriptRoot 'restore-protective-prompts.mjs'),$ReleaseDirectory) (Join-Path $ReleaseDirectory 'protective-overlay.log')
     Invoke-Logged $node @((Join-Path $PSScriptRoot 'exclude-client-pristine-literals.mjs'),$ReleaseDirectory) (Join-Path $ReleaseDirectory 'literal-profile-exclusions.log')
     Write-Output "Prepared pinned inputs: $ReleaseDirectory"
 } finally {

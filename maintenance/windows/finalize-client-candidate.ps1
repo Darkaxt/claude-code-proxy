@@ -34,6 +34,7 @@ $verification=@{
     startupPassed=$true;payloadChecks=$payload.checks;realProxyRequestPassed=$true
     authorizationAdaptation=(Get-Content -LiteralPath (Join-Path $ReleaseDirectory 'authorization-adaptation.json') -Raw | ConvertFrom-Json -AsHashtable)
     authorizationBehavior=$authorizationProbe
+    protectiveOverlay=(Get-Content -LiteralPath (Join-Path $ReleaseDirectory 'protective-overlay.json') -Raw | ConvertFrom-Json -AsHashtable)
     communityExitClassification=$(if($cleanupOnly){'postwrite-temporary-cleanup-error'}else{'normal-success'})
     cleanupFailureDisposition='Owned patcher processes exited; exact output readback and real request passed. See the run cleanup receipt for temporary-file disposition.'
     at=[DateTime]::UtcNow.ToString('o')
@@ -45,7 +46,7 @@ $m.candidateSha256=$binaryHash
 Save $m (Join-Path $ReleaseDirectory 'candidate.json')
 $bundle=Join-Path $ReleaseDirectory 'maintenance'
 New-Item -ItemType Directory -Path $bundle -Force | Out-Null
-foreach($file in @('prepare-client.ps1','check-client-candidate.ps1','preflight-client-profile.mjs','apply-client-profile.mjs','adapt-client-authorization.mjs','test-adapt-client-authorization.mjs','exclude-client-pristine-literals.mjs','test-client-pristine-literals.mjs','test-client-preflight-review.mjs','inspect-client-payload.mjs','review-client-preflight.mjs','probe-client.mjs','probe-client-authorization.mjs','deploy-client.ps1','finalize-client-candidate.ps1')) {
+foreach($file in @('prepare-client.ps1','check-client-candidate.ps1','preflight-client-profile.mjs','apply-client-profile.mjs','adapt-client-authorization.mjs','test-adapt-client-authorization.mjs','restore-protective-prompts.mjs','test-restore-protective-prompts.mjs','exclude-client-pristine-literals.mjs','test-client-pristine-literals.mjs','test-client-preflight-review.mjs','inspect-client-payload.mjs','review-client-preflight.mjs','probe-client.mjs','probe-client-authorization.mjs','deploy-client.ps1','finalize-client-candidate.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination (Join-Path $bundle $file)
 }
 $overrideBundle=Join-Path $bundle 'client-overrides'
