@@ -3,6 +3,13 @@ title: Changelog
 description: Release notes for claude-code-proxy.
 ---
 
+## v0.1.52-pr158.stream1.catalog2.provenance1.noop1.recorder1.gzip1.daybreak1.std2 (2026-12-19)
+
+- ClaudeGPT fork build on upstream v0.1.52 (d4484a5), the release of GPT-6.3
+  Astra support (#228) that the fork already carried as `astra63`. No code
+  change; the `astra63` suffix is dropped because upstream now ships it. The
+  fork keeps Astra 6.3 as a bundled catalog entry (`catalog2`).
+
 ## v0.1.51-pr158.stream1.catalog2.provenance1.noop1.recorder1.gzip1.daybreak1.std2.astra63 (2026-12-19)
 
 - Takes upstream's GPT-6.3 Astra support (#228, upstream 9532289): `gpt-6.3-astra`
@@ -47,6 +54,12 @@ description: Release notes for claude-code-proxy.
   acknowledged no-op completion, content-free flight recorder and the
   `-daybreak` model suffix. Upstream's generic empty tool-tail acceptance (#218)
   is not adopted; the fork keeps its strict `ScheduleWakeup(noop: true)` rule.
+
+## v0.1.52 (2026-12-19)
+
+- Codex users can select GPT-6.3 Astra with `gpt-6.3-astra` or its
+  `gpt-6.3-astra-fast` priority-tier variant.
+  ([#228](https://github.com/raine/claude-code-proxy/pull/228))
 
 ## v0.1.51 (2026-12-04)
 
