@@ -3782,6 +3782,7 @@ mod tests {
             ("gpt-6-sol", false),
             ("gpt-6.2-astra", false),
             ("gpt-6.2-sol", false),
+            ("gpt-6.3-astra", false),
             ("gpt-6-luna", true),
         ] {
             for full_lane in [false, true] {
@@ -3818,6 +3819,12 @@ mod tests {
             (
                 "gpt-6.2-sol-fast",
                 "gpt-6.2-sol",
+                Some(ServiceTier::Priority),
+            ),
+            ("gpt-6.3-astra", "gpt-6.3-astra", None),
+            (
+                "gpt-6.3-astra-fast",
+                "gpt-6.3-astra",
                 Some(ServiceTier::Priority),
             ),
         ] {

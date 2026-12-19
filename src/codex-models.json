@@ -15,6 +15,7 @@
     {"id": "gpt-6.1-sol", "responsesLite": true},
     {"id": "gpt-6.1-terra", "responsesLite": true},
     {"id": "gpt-6.2-astra", "responsesLite": true},
-    {"id": "gpt-6.2-sol", "responsesLite": true}
+    {"id": "gpt-6.2-sol", "responsesLite": true},
+    {"id": "gpt-6.3-astra", "responsesLite": true}
   ]
 }

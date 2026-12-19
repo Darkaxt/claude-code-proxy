@@ -3,6 +3,13 @@ title: Changelog
 description: Release notes for claude-code-proxy.
 ---
 
+## v0.1.51-pr158.stream1.catalog2.provenance1.noop1.recorder1.gzip1.daybreak1.std2.astra63 (2026-12-19)
+
+- Takes upstream's GPT-6.3 Astra support (#228, upstream 9532289): `gpt-6.3-astra`
+  and its `gpt-6.3-astra-fast` priority-tier variant, on the Responses Lite lane
+  (full lane when requested). In the fork it is an entry in the bundled model
+  catalog (`catalog2`) rather than upstream's static allowlist.
+
 ## v0.1.51-pr158.stream1.catalog2.provenance1.noop1.recorder1.gzip1.daybreak1.std2 (2026-12-10)
 
 - Server rejections follow upstream again. The fork no longer classifies
