@@ -7,8 +7,9 @@ the existing daily ClaudeGPT maintenance automation (2026-11-02).
 ## Requirements and acceptance
 
 - C1: Install the newest mutually supported Windows x64 Claude Code release,
-  published pinned tweakcc-fixed package, and pinned lobotomized prompt revision.
-  Use ordinary files and native Windows; no WSL, symlinks, global npm install,
+  pinned tweakcc-fixed release (built from its tagged commit plus our reviewed
+  Windows patch), and pinned lobotomized prompt revision.
+  Use ordinary files and native Windows; no WSL, symlinks, global client install,
   new browser bridge, model router, refusal fallback or permission bypass.
 - C2: Reuse community extraction, preflight and patch application. Review applied
   changes and verify the resulting executable, prompt replacements, startup,
@@ -47,8 +48,10 @@ the existing daily ClaudeGPT maintenance automation (2026-11-02).
   upstream prompts written for the current models. For Opus 5.6 and Sonnet 5.6
   Claude Code itself dropped the confirm-first sentence, and the profile's
   action-safety text states the C6 contract directly, so the `auth2` overlay is
-  retired. C6 stays as a tested behavior on both provider routes. Keep the stock
-  warnings that other people's content is data, not instructions.
+  retired. C6 stays as a tested behavior on both provider routes; its credential
+  rule is added to the action-safety text, because upstream has none. Keep the
+  stock warnings that other people's content is data, not instructions; the build
+  stops when a profile update strips another one.
 
 ## Stage scope and reconciliation
 

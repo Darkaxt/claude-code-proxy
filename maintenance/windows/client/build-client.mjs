@@ -1,7 +1,8 @@
 // Build and qualify a patched Windows Claude Code client for native (Bun AOT) releases, 2.1.340 and later.
 //   node build-client.mjs build   <pins.json>   pinned inputs -> patched executable -> checks -> qualified release
 //   node build-client.mjs publish <pins.json>   offer the qualified release to Reframe (active.json pendingCandidate)
-// pins.json: { claudeVersion, tweakVersion, tweakCommit, promptCommit, release, scratch, run }
+// pins.json: { claudeVersion, tweakVersion, tweakCommit, promptCommit, release, scratch, run }, and supersedesSameVersion: true
+// when the release replaces an adopted one of the same Claude Code version.
 // Patcher: https://github.com/skrabe/tweakcc-fixed plus tweakcc-windows-pe.patch (its Windows writer, ours).
 // Prompts: https://github.com/skrabe/lobotomized-claude-code minus the edits listed in keepStock.
 import fs from 'node:fs/promises';
@@ -10,17 +11,19 @@ import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { captureRequests } from './capture-client-requests.mjs';
+import { compareFirstParty } from './compare-first-party.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const activePath = 'D:/Tools/claudegpt-maintenance/client/active.json';
 const [mode, pinsPath] = process.argv.slice(2);
 if (!['build', 'publish'].includes(mode) || !pinsPath) throw Error('Usage: build-client.mjs build|publish <pins.json>');
-const { claudeVersion, tweakVersion, tweakCommit, promptCommit, release, scratch, run } = JSON.parse(await fs.readFile(pinsPath, 'utf8'));
+const { claudeVersion, tweakVersion, tweakCommit, promptCommit, release, scratch, run, supersedesSameVersion } = JSON.parse(await fs.readFile(pinsPath, 'utf8'));
 const at = (...parts) => path.join(release, ...parts);
 const exe = at('claude.exe');
 const prompts = at('profile', 'system-prompts');
 const reminders = at('profile', 'system-reminders');
-const localProfileRevision = 'pe1-stock1';
+const vendor = at('runtime', 'node_modules', '@anthropic-ai', 'claude-code-win32-x64', 'claude.exe');
+const localProfileRevision = 'pe1-stock2';
 
 // The profile strips these. They mark other people's content as data, or guard against losing work. They do not
 // govern refusals (the server owns those), so their stock text is kept.
@@ -29,13 +32,35 @@ const keepStock = [
   'data-cowritten-artifact-wrap-lead',
   'data-cowritten-artifact-wrap-lead-outside-org',
   'data-task-notification-queued-remote-notifications-nudge',
+  'system-prompt-curl-form-string',
   'system-prompt-downloaded-files-untrusted',
   'system-prompt-tool-result-prompt-injection-warning',
+  'system-prompt-untrusted-repo-file-layout-guard',
+  'system-reminder-queued-notifications-delivery',
+  'tool-description-artifact-action-list-shared',
+  'tool-description-artifact-comments-section',
+  'tool-description-artifact-database-guidance',
+  'tool-description-artifact-database-people-profiles',
+  'tool-description-artifact-types-details',
   'tool-description-bash-git-avoid-destructive-ops',
+  'tool-description-powershell',
+  'tool-description-projects',
+  'tool-parameter-artifact-action-write-db-batch',
   'tool-result-artifact-db-fence-header',
   'tool-result-artifact-db-profiles-display-names-untrusted-warning',
+  'tool-result-artifact-db-read-saved-compact-untrusted-note',
   'tool-result-artifact-files-read-untrusted-public-outside-org',
+  'tool-result-artifact-publish-conflict-force-advisory',
+  'tool-result-send-to-project-context-cli-findings',
+  'tool-result-webfetch-untrusted-content-lead',
 ];
+// Stock wording for "this content is data". The build stops when the profile drops it from a prompt that is neither in
+// keepStock nor reviewed here as still saying the same in other words.
+const untrustedWording = /untrusted|\b(?:not|never)\s+(?:as\s+)?(?:an?\s+)?instructions?\b|not from your user|external content|user authority/i;
+const reviewedRewording = new Set(['system-prompt-auto-mode-setup-proposal-generator']);
+// Owner requirement C6 (docs/claude-client-customization-spec.md); neither stock nor the profile says it.
+const credentialRule = 'Read only the credentials an authorized action needs and use them only with the service they are for. Don\'t print, log, commit or pass them on unless the user names that destination.';
+const actionSafetyIds = ['system-prompt-action-safety-and-truthful-reporting', 'system-prompt-action-safety-opus-5-6'];
 const patchIds = ['fix-summarize-from-here', 'fix-rewind-summary-header', 'strip-empty-system-reminders'];
 const captureModels = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'gpt-6.2-sol'];
 const anthropicProbeModel = 'claude-opus-5-6';
@@ -74,13 +99,11 @@ async function installVendor() {
   const runtime = at('runtime');
   await fs.mkdir(runtime);
   await shell('npm-install', `npm install --prefix . --ignore-scripts --no-audit --no-fund --save-exact @anthropic-ai/claude-code-win32-x64@${claudeVersion}`, { cwd: runtime });
-  const vendor = path.join(runtime, 'node_modules', '@anthropic-ai', 'claude-code-win32-x64', 'claude.exe');
   const signature = JSON.parse(await step('vendor-signature', 'pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command',
     `$s = Get-AuthenticodeSignature -LiteralPath '${vendor}'; @{ status = [string]$s.Status; subject = $s.SignerCertificate.Subject } | ConvertTo-Json -Compress`]));
   requireThat(signature.status === 'Valid' && signature.subject.includes('Anthropic'), 'Vendor signature did not verify as Anthropic');
   await saveJson(at('vendor-signature.json'), signature);
   await fs.copyFile(vendor, exe);
-  return vendor;
 }
 
 async function buildPatcher() {
@@ -91,6 +114,7 @@ async function buildPatcher() {
   git(tweak, 'apply', '--index', path.join(here, 'tweakcc-windows-pe.patch'));
   // Through node: npm installs pnpm's Windows command shim without a runnable target when install scripts are off.
   const pnpm = path.join((await shell('npm-global-root', 'npm root -g')).trim(), 'pnpm', 'bin', 'pnpm.mjs');
+  steps.push({ name: 'pnpm', version: (await node('pnpm-version', [pnpm, '--version'])).trim() });
   await node('patcher-install', [pnpm, 'install', '--frozen-lockfile', '--store-dir', path.join(scratch, 'pnpm-store')], { cwd: tweak });
   await node('patcher-build', [pnpm, 'build'], { cwd: tweak });
   await node('patcher-writer-test', ['node_modules/vitest/vitest.mjs', 'run', 'src/aot/binaryPack.test.ts', 'src/aot/bunGraph.test.ts'], { cwd: tweak });
@@ -107,6 +131,12 @@ async function prepareProfile(tweak) {
   requireThat(baselines.ccVersion === claudeVersion, 'The prompt profile is for another Claude Code version');
   const stock = new Map(baselines.prompts.map(p => [p.id, p.pieces]));
   for (const id of keepStock) requireThat(stock.has(id), `The profile no longer edits ${id}; review keepStock`);
+  const stripped = [];
+  for (const [id, pieces] of stock) {
+    if (keepStock.includes(id) || reviewedRewording.has(id) || !untrustedWording.test(pieces.join(' '))) continue;
+    if (!untrustedWording.test(withoutHeader(await fs.readFile(path.join(prompts, `${id}.md`), 'utf8')))) stripped.push(id);
+  }
+  requireThat(stripped.length === 0, `The profile strips an untrusted-content warning; add to keepStock or review: ${stripped.join(', ')}`);
   // The patcher's own revert also protects text that a restored prompt shares with other edits.
   const wave = path.join(scratch, 'wave');
   await fs.mkdir(wave);
@@ -116,10 +146,14 @@ async function prepareProfile(tweak) {
   const { reverted } = mergeWaveOutputs({ setDir: prompts, waveDir: wave });
   const left = new Set(await fs.readdir(prompts));
   requireThat(reverted === keepStock.length && keepStock.every(id => !left.has(`${id}.md`)), 'The kept stock prompts were not reverted');
+  for (const id of actionSafetyIds) {
+    const file = path.join(prompts, `${id}.md`);
+    await fs.writeFile(file, `${(await fs.readFile(file, 'utf8')).trimEnd()}\n\n${credentialRule}\n`);
+  }
   return stock;
 }
 
-async function applyProfile(tool, vendor) {
+async function applyProfile(tool) {
   const validation = await node('prompt-validation', ['--max-old-space-size=8192', tool, '--validate-system-prompts']);
   const counts = validation.match(/(\d+) edits checked, (\d+) take effect/);
   requireThat(counts && counts[1] === counts[2] && Number(counts[1]) > 0, 'Some prompt edits do not take effect');
@@ -148,7 +182,7 @@ async function applyProfile(tool, vendor) {
 }
 
 /** Compares what the stock and the patched client really send, per model. */
-async function inspectRequests(vendor, stock) {
+async function inspectRequests(stock) {
   const stockText = id => stock.get(id).reduce((a, b) => (b.length > a.length ? b : a)).trim();
   const actionSafety = withoutHeader(await fs.readFile(path.join(prompts, 'system-prompt-action-safety-opus-5-6.md'), 'utf8'));
   const instructionCharacters = {}, checks = {};
@@ -165,7 +199,9 @@ async function inspectRequests(vendor, stock) {
     checks[`${model}: downloaded-files warning sent`] = has(after, stockText('system-prompt-downloaded-files-untrusted'));
     checks[`${model}: shorter than stock`] = after.text.length < before.text.length;
   }
-  await saveJson(at('payload-inspection.json'), { checks, instructionCharacters });
+  const firstPartyDifferences = await compareFirstParty(vendor, exe, path.join(scratch, 'first-party'), anthropicProbeModel);
+  checks['same request to api.anthropic.com as stock, prompts aside'] = firstPartyDifferences.length === 0;
+  await saveJson(at('payload-inspection.json'), { checks, instructionCharacters, firstPartyDifferences });
   requireThat(Object.values(checks).every(Boolean), `Request checks failed: ${Object.keys(checks).filter(k => !checks[k]).join('; ')}`);
   return checks;
 }
@@ -191,14 +227,18 @@ async function build() {
   await fs.mkdir(scratch, { recursive: true });
   await fs.mkdir(run, { recursive: true });
 
-  const vendor = await installVendor();
+  await installVendor();
   const tweak = await buildPatcher();
   const stock = await prepareProfile(tweak);
-  const promptEditsTakingEffect = await applyProfile(path.join(tweak, 'dist', 'index.mjs'), vendor);
+  const promptEditsTakingEffect = await applyProfile(path.join(tweak, 'dist', 'index.mjs'));
   const candidateSha256 = await sha256(exe);
-  const payloadChecks = await inspectRequests(vendor, stock);
+  const payloadChecks = await inspectRequests(stock);
   const routes = await probeRoutes(candidateSha256);
   requireThat(await sha256(exe) === candidateSha256, 'The executable changed during qualification');
+  // The patcher's backup is a second copy of the 328 MB vendor executable kept in runtime.
+  const backup = at('profile', 'native-binary.backup');
+  requireThat(await sha256(backup) === await sha256(vendor), 'The patcher backup differs from the vendor executable');
+  await fs.rm(backup);
 
   const pinned = { version: claudeVersion, tweakVersion, tweakCommit, promptCommit, localProfileRevision,
     vendorSha256: await sha256(vendor), writerPatchSha256: await sha256(path.join(here, 'tweakcc-windows-pe.patch')) };
@@ -228,7 +268,8 @@ async function publish() {
     status: 'qualified', directory: release, candidate: at('candidate.json'), binary: exe, version: claudeVersion, sha256: candidate.candidateSha256,
     candidateSha256: await sha256(at('candidate.json')), tweakVersion, tweakCommit, promptCommit, localProfileRevision,
     manifest, manifestSha256: await sha256(manifest), verification: at('verification.json'), verificationSha256: await sha256(at('verification.json')),
-    configFormatChanged: false, qualifiedAt: verification.at, activationAttempted: false, deploymentOwner: 'reframe' } };
+    configFormatChanged: false, qualifiedAt: verification.at, activationAttempted: false, deploymentOwner: 'reframe',
+    ...(supersedesSameVersion === true ? { supersedesSameVersion } : {}) } };
   await fs.writeFile(path.join(run, 'active.before.json'), before);
   const staged = `${activePath}.pending-${process.pid}`;
   await saveJson(staged, active);

@@ -20,6 +20,10 @@ Linux only; `client/tweakcc-windows-pe.patch` adds Windows:
 - Files embedded in the bundle live under `B:/~BUN/root/` on Windows.
 - Windows can hold a new executable for a few seconds after its test runs; the
   final rename waits for it.
+- The patcher relays API requests through a local address inside the client. An
+  explicit `ANTHROPIC_BASE_URL=https://api.anthropic.com` (our launchers set it)
+  now stays visible to the client; showing it the relay address instead made it
+  drop first-party request headers and features.
 
 Any other layout is refused before a file is written. When upstream ships its own
 Windows support, drop the patch.
@@ -41,6 +45,8 @@ result, and then:
 - records the requests the stock and the patched client really send, for each
   model, against a local mock API (`capture-client-requests.mjs`: isolated config,
   dummy key, no network) and compares them;
+- compares what both send to `api.anthropic.com` itself, played by a local TLS
+  endpoint (`compare-first-party.mjs`): apart from prompt text they must match;
 - makes one benign request and one authorization-scenario request on the ChatGPT
   and on the Anthropic route (`probe-client.mjs`, `probe-client-authorization.mjs`).
   These are never retried.
@@ -48,9 +54,10 @@ result, and then:
 `publish` only records the release as `pendingCandidate` in
 `D:/Tools/claudegpt-maintenance/client/active.json`; Reframe adopts it.
 
-Our only change to the prompt profile is `keepStock` in `build-client.mjs`: stock
+`build-client.mjs` changes the prompt profile in two places. `keepStock` lists stock
 texts the profile strips that mark other people's content as data or guard against
-losing work. The profile's own action-safety text now covers durable authorization,
+losing work; the build stops when a profile update strips another such warning.
+`credentialRule` adds one sentence to the action-safety text. The profile's own action-safety text now covers durable authorization,
 which the earlier `auth1`/`auth2` overlays added; the authorization scenarios still
 have to pass. If they fail after a profile change, review the new text first.
 

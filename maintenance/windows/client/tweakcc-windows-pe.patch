@@ -57,10 +57,10 @@ index de4e97e..057772a 100644
        await fs
          .rm(fallbackTempDir, { recursive: true, force: true })
 diff --git a/src/aot/binaryPack.test.ts b/src/aot/binaryPack.test.ts
-index a583fa7..e8754bd 100644
+index a583fa7..1f9c5e3 100644
 --- a/src/aot/binaryPack.test.ts
 +++ b/src/aot/binaryPack.test.ts
-@@ -340,3 +340,160 @@ describe('Mach-O __BUN repack', () => {
+@@ -340,3 +340,170 @@ describe('Mach-O __BUN repack', () => {
      expect(locateAotBunSection(outPath)?.sectionSize).toBe(newLen);
    });
  });
@@ -83,6 +83,7 @@ index a583fa7..e8754bd 100644
 +  buf.writeUInt16LE(0x5a4d, 0);
 +  buf.writeUInt32LE(0x40, 0x3c);
 +  buf.writeUInt32LE(0x4550, 0x40);
++  buf.writeUInt16LE(0x8664, 0x44);
 +  buf.writeUInt16LE(4, 0x46);
 +  buf.writeUInt16LE(240, 0x54);
 +  buf.writeUInt16LE(0x20b, PE_OPTIONAL);
@@ -213,6 +214,15 @@ index a583fa7..e8754bd 100644
 +    expect(fs.existsSync(output)).toBe(false);
 +  });
 +
++  it('refuses an unwind record that carries a handler', () => {
++    const pe = buildPe(pePayload(0x9005, 0x5000, codeSize), 0x5000, codeSize);
++    pe[PE_DATA_OFF + 0x9008] = 0x09;
++    fs.writeFileSync(input, pe);
++    expect(() => repack(pePayload(0x9005, 0x5000, codeSize), 0x5000)).toThrow(
++      /has flags/
++    );
++  });
++
 +  it('refuses unknown data behind the payload', () => {
 +    const pe = buildPe(pePayload(0x9005, 0x5000, codeSize), 0x5000, codeSize);
 +    fs.writeFileSync(input, Buffer.concat([pe, Buffer.alloc(16)]));
@@ -222,14 +232,15 @@ index a583fa7..e8754bd 100644
 +  });
 +});
 diff --git a/src/aot/binaryPack.ts b/src/aot/binaryPack.ts
-index 40eb114..2674cf0 100644
+index 40eb114..c327c65 100644
 --- a/src/aot/binaryPack.ts
 +++ b/src/aot/binaryPack.ts
-@@ -475,6 +475,107 @@ const findElfBunSectionFromBuffer = (
+@@ -475,6 +475,109 @@ const findElfBunSectionFromBuffer = (
    return findElfBunSectionFromParsed(elf);
  };
  
 +const PE_DOS_MAGIC = 0x5a4d;
++const PE_MACHINE_X64 = 0x8664;
 +const PE_DIRECTORY_EXCEPTION = 3;
 +const PE_DIRECTORY_SECURITY = 4;
 +const PE_RUNTIME_FUNCTION_SIZE = 12;
@@ -259,6 +270,7 @@ index 40eb114..2674cf0 100644
 +  const optionalPos = pe + 24;
 +  if (optionalPos + 240 > head.length) return null;
 +  if (head.readUInt32LE(pe) !== 0x4550) return null;
++  if (head.readUInt16LE(pe + 4) !== PE_MACHINE_X64) return null;
 +  if (head.readUInt16LE(optionalPos) !== 0x20b) return null;
 +  const count = head.readUInt16LE(pe + 6);
 +  const tablePos = optionalPos + head.readUInt16LE(pe + 20);
@@ -333,7 +345,7 @@ index 40eb114..2674cf0 100644
  export const readExact = (
    fd: number,
    buf: Buffer,
-@@ -505,6 +606,9 @@ export const locateAotBunSectionFromFd = (
+@@ -505,6 +608,9 @@ export const locateAotBunSectionFromFd = (
    if (magic.equals(ELF_MAGIC)) {
      return findElfBunSection(fd, fileSize);
    }
@@ -343,7 +355,7 @@ index 40eb114..2674cf0 100644
    return null;
  };
  
-@@ -518,6 +622,9 @@ export const locateAotBunSectionFromBuffer = (
+@@ -518,6 +624,9 @@ export const locateAotBunSectionFromBuffer = (
    if (buf.subarray(0, 4).equals(ELF_MAGIC)) {
      return findElfBunSectionFromBuffer(buf);
    }
@@ -353,7 +365,7 @@ index 40eb114..2674cf0 100644
    return null;
  };
  
-@@ -1394,6 +1501,157 @@ const repackAotMachO = (
+@@ -1394,6 +1503,164 @@ const repackAotMachO = (
    repackAotMachOLief(inputPath, newSectionData, aotOffsetInSection, outputPath);
  };
  
@@ -453,6 +465,13 @@ index 40eb114..2674cf0 100644
 +    tail.rawOffset + unwindInTail,
 +    tail.rawOffset + tail.virtualSize
 +  );
++  // Any flag means the record holds a handler or chain address, which a plain
++  // copy would leave pointing at the old place.
++  if (unwindInfo[0] >>> 3 !== 0) {
++    throw new Error(
++      `PE unwind record for the compiled code has flags: ${inputPath}`
++    );
++  }
 +
 +  const unwindStart = alignUp(contentSize, 8);
 +  const newSize = unwindStart + unwindInfo.length;
@@ -511,7 +530,7 @@ index 40eb114..2674cf0 100644
  export const repackAotBinary = (params: {
    inputPath: string;
    format: AotContainerFormat;
-@@ -1444,8 +1702,15 @@ export const repackAotBinary = (params: {
+@@ -1444,8 +1711,15 @@ export const repackAotBinary = (params: {
      );
      return;
    }
@@ -654,3 +673,122 @@ index 232475c..50cca4f 100644
        continue;
      }
      const isZst = mod.name.endsWith('.zst');
+diff --git a/src/aot/preloadRuntime.ts b/src/aot/preloadRuntime.ts
+index b1fd237..97805c3 100644
+--- a/src/aot/preloadRuntime.ts
++++ b/src/aot/preloadRuntime.ts
+@@ -344,6 +344,25 @@ if (
+ const hasConfiguredUpstream = () =>
+   activeUpstreamBase !== undefined || invalidUpstreamBase !== null;
+ 
++const isFirstPartyUrl = (candidate) => {
++  if (!candidate) return false;
++  try {
++    const parsed = new URL(candidate);
++    return parsed.origin === 'https://api.anthropic.com' && parsed.pathname === '/';
++  } catch {
++    return false;
++  }
++};
++
++// Claude Code compares this value with the Anthropic API address to decide
++// whether it talks to Anthropic or to a custom gateway, and leaves out request
++// headers and features for a gateway. Its API client finds the loopback proxy
++// through the other variable, so an explicit Anthropic address stays visible.
++const visibleBaseUrl = () => {
++  if (!hasConfiguredUpstream()) return undefined;
++  return isFirstPartyUrl(activeUpstreamBase) ? activeUpstreamBase : boundProxyUrl;
++};
++
+ const applyBaseUrlWrite = (val) => {
+   if (val === undefined || val === null || String(val).trim() === '') {
+     activeUpstreamBase = undefined;
+@@ -354,7 +373,7 @@ const applyBaseUrlWrite = (val) => {
+   const trimmed = String(val).trim();
+   if (isSelfProxyUrl(trimmed)) {
+     if (boundProxyUrl && hasConfiguredUpstream()) {
+-      ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL = boundProxyUrl;
++      ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL = visibleBaseUrl();
+     } else {
+       delete ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL;
+     }
+@@ -371,7 +390,7 @@ const applyBaseUrlWrite = (val) => {
+   activeUpstreamBase = trimmed;
+   invalidUpstreamBase = null;
+   if (boundProxyUrl) {
+-    ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL = boundProxyUrl;
++    ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL = visibleBaseUrl();
+   }
+   return true;
+ };
+@@ -379,7 +398,7 @@ const applyBaseUrlWrite = (val) => {
+ const syncDirectEnvWrite = () => {
+   if (!boundProxyUrl) return;
+   const raw = ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL;
+-  if (typeof raw === 'string' && raw !== boundProxyUrl) {
++  if (typeof raw === 'string' && raw !== visibleBaseUrl()) {
+     applyBaseUrlWrite(raw);
+   } else if (raw === undefined && hasConfiguredUpstream()) {
+     activeUpstreamBase = undefined;
+@@ -401,9 +420,9 @@ const resolveUpstreamTarget = () => {
+   return { base: 'https://api.anthropic.com' };
+ };
+ 
+-const installAnthropicBaseUrlHook = (proxyUrl) => {
++const installAnthropicBaseUrlHook = () => {
+   if (hasConfiguredUpstream()) {
+-    ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL = proxyUrl;
++    ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL = visibleBaseUrl();
+   } else if (ORIG_ANTHROPIC_BASE_URL !== undefined) {
+     delete ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL;
+   }
+@@ -412,7 +431,7 @@ const installAnthropicBaseUrlHook = (proxyUrl) => {
+       get(target, prop) {
+         if (prop === 'ANTHROPIC_BASE_URL') {
+           syncDirectEnvWrite();
+-          return hasConfiguredUpstream() ? proxyUrl : undefined;
++          return visibleBaseUrl();
+         }
+         const value = Reflect.get(target, prop, target);
+         return typeof value === 'function' ? value.bind(target) : value;
+@@ -452,7 +471,7 @@ const installAnthropicBaseUrlHook = (proxyUrl) => {
+             configurable: true,
+             enumerable: true,
+             writable: true,
+-            value: proxyUrl,
++            value: visibleBaseUrl(),
+           };
+         }
+         return Object.getOwnPropertyDescriptor(target, prop);
+@@ -1939,7 +1958,7 @@ const startAuthenticatedLoopbackProxy = () => {
+   const proxyUrl = 'http://127.0.0.1:' + server.port + tokenPrefix;
+   boundProxyUrl = proxyUrl;
+   process.env[CFG.proxyEnvKey] = proxyUrl;
+-  installAnthropicBaseUrlHook(proxyUrl);
++  installAnthropicBaseUrlHook();
+   return proxyUrl;
+ };
+ 
+diff --git a/src/aot/promptsAndRuntime.test.ts b/src/aot/promptsAndRuntime.test.ts
+index cfa5ecf..079430d 100644
+--- a/src/aot/promptsAndRuntime.test.ts
++++ b/src/aot/promptsAndRuntime.test.ts
+@@ -1658,6 +1658,18 @@ const r2 = await (await fetch(process.env.ANTHROPIC_BASE_URL + '/v1/messages', {
+ })).json();
+ if (r2.server !== 'late-b') throw new Error('expected late-b via Bun.env, got ' + JSON.stringify(r2));
+ 
++process.env.ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
++if (process.env.ANTHROPIC_BASE_URL !== 'https://api.anthropic.com' || { ...process.env }.ANTHROPIC_BASE_URL !== 'https://api.anthropic.com') {
++  throw new Error('an explicit Anthropic address must stay visible, got ' + process.env.ANTHROPIC_BASE_URL);
++}
++if (process.env.APIConnectionTimeoutError !== proxyUrl) throw new Error('the API client lost the proxy');
++const firstPartyChild = JSON.parse(Bun.spawnSync(['node', '-e', 'console.log(JSON.stringify({b:process.env.ANTHROPIC_BASE_URL||null,p:process.env.APIConnectionTimeoutError||null}))']).stdout.toString('utf8'));
++if (firstPartyChild.b !== 'https://api.anthropic.com' || firstPartyChild.p !== null) {
++  throw new Error('wrong child env for an explicit Anthropic address: ' + JSON.stringify(firstPartyChild));
++}
++process.env.ANTHROPIC_BASE_URL = 'https://api.anthropic.com.example.net';
++if (process.env.ANTHROPIC_BASE_URL !== proxyUrl) throw new Error('a look-alike host must not count as Anthropic');
++
+ Object.defineProperty(process.env, 'ANTHROPIC_BASE_URL', {
+   configurable: true,
+   enumerable: true,
