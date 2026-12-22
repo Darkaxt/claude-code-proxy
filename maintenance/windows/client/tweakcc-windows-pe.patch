@@ -674,10 +674,10 @@ index 232475c..50cca4f 100644
      }
      const isZst = mod.name.endsWith('.zst');
 diff --git a/src/aot/preloadRuntime.ts b/src/aot/preloadRuntime.ts
-index b1fd237..97805c3 100644
+index b1fd237..3096d94 100644
 --- a/src/aot/preloadRuntime.ts
 +++ b/src/aot/preloadRuntime.ts
-@@ -344,6 +344,25 @@ if (
+@@ -344,6 +344,32 @@ if (
  const hasConfiguredUpstream = () =>
    activeUpstreamBase !== undefined || invalidUpstreamBase !== null;
  
@@ -691,58 +691,74 @@ index b1fd237..97805c3 100644
 +  }
 +};
 +
-+// Claude Code compares this value with the Anthropic API address to decide
-+// whether it talks to Anthropic or to a custom gateway, and leaves out request
-+// headers and features for a gateway. Its API client finds the loopback proxy
-+// through the other variable, so an explicit Anthropic address stays visible.
-+const visibleBaseUrl = () => {
-+  if (!hasConfiguredUpstream()) return undefined;
-+  return isFirstPartyUrl(activeUpstreamBase) ? activeUpstreamBase : boundProxyUrl;
++// What Claude Code itself sees. Any set value is passed to its API client: the
++// proxy address makes it leave out the headers and features it does not send to
++// custom gateways, and the Anthropic address would bypass the proxy. Without a
++// value it talks to Anthropic, through the proxy, so an explicit Anthropic
++// address reads as not set.
++const visibleBaseUrl = () =>
++  hasConfiguredUpstream() && !isFirstPartyUrl(activeUpstreamBase)
++    ? boundProxyUrl
++    : undefined;
++
++const writeVisibleBaseUrl = () => {
++  const visible = visibleBaseUrl();
++  if (visible === undefined) delete ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL;
++  else ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL = visible;
 +};
 +
  const applyBaseUrlWrite = (val) => {
    if (val === undefined || val === null || String(val).trim() === '') {
      activeUpstreamBase = undefined;
-@@ -354,7 +373,7 @@ const applyBaseUrlWrite = (val) => {
+@@ -353,11 +379,7 @@ const applyBaseUrlWrite = (val) => {
+   }
    const trimmed = String(val).trim();
    if (isSelfProxyUrl(trimmed)) {
-     if (boundProxyUrl && hasConfiguredUpstream()) {
+-    if (boundProxyUrl && hasConfiguredUpstream()) {
 -      ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL = boundProxyUrl;
-+      ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL = visibleBaseUrl();
-     } else {
-       delete ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL;
-     }
-@@ -371,7 +390,7 @@ const applyBaseUrlWrite = (val) => {
+-    } else {
+-      delete ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL;
+-    }
++    writeVisibleBaseUrl();
+     return true;
+   }
+   if (!isValidHttpUpstreamUrl(trimmed)) {
+@@ -370,18 +392,16 @@ const applyBaseUrlWrite = (val) => {
+   }
    activeUpstreamBase = trimmed;
    invalidUpstreamBase = null;
-   if (boundProxyUrl) {
+-  if (boundProxyUrl) {
 -    ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL = boundProxyUrl;
-+    ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL = visibleBaseUrl();
-   }
+-  }
++  if (boundProxyUrl) writeVisibleBaseUrl();
    return true;
  };
-@@ -379,7 +398,7 @@ const applyBaseUrlWrite = (val) => {
+ 
  const syncDirectEnvWrite = () => {
    if (!boundProxyUrl) return;
    const raw = ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL;
 -  if (typeof raw === 'string' && raw !== boundProxyUrl) {
 +  if (typeof raw === 'string' && raw !== visibleBaseUrl()) {
      applyBaseUrlWrite(raw);
-   } else if (raw === undefined && hasConfiguredUpstream()) {
+-  } else if (raw === undefined && hasConfiguredUpstream()) {
++  } else if (raw === undefined && visibleBaseUrl() !== undefined) {
      activeUpstreamBase = undefined;
-@@ -401,9 +420,9 @@ const resolveUpstreamTarget = () => {
+     invalidUpstreamBase = null;
+   }
+@@ -401,18 +421,14 @@ const resolveUpstreamTarget = () => {
    return { base: 'https://api.anthropic.com' };
  };
  
 -const installAnthropicBaseUrlHook = (proxyUrl) => {
-+const installAnthropicBaseUrlHook = () => {
-   if (hasConfiguredUpstream()) {
+-  if (hasConfiguredUpstream()) {
 -    ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL = proxyUrl;
-+    ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL = visibleBaseUrl();
-   } else if (ORIG_ANTHROPIC_BASE_URL !== undefined) {
-     delete ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL;
-   }
-@@ -412,7 +431,7 @@ const installAnthropicBaseUrlHook = (proxyUrl) => {
+-  } else if (ORIG_ANTHROPIC_BASE_URL !== undefined) {
+-    delete ORIG_PROCESS_ENV.ANTHROPIC_BASE_URL;
+-  }
++const installAnthropicBaseUrlHook = () => {
++  writeVisibleBaseUrl();
+   try {
+     const envProxy = new Proxy(ORIG_PROCESS_ENV, {
        get(target, prop) {
          if (prop === 'ANTHROPIC_BASE_URL') {
            syncDirectEnvWrite();
@@ -751,7 +767,21 @@ index b1fd237..97805c3 100644
          }
          const value = Reflect.get(target, prop, target);
          return typeof value === 'function' ? value.bind(target) : value;
-@@ -452,7 +471,7 @@ const installAnthropicBaseUrlHook = (proxyUrl) => {
+@@ -440,19 +456,19 @@ const installAnthropicBaseUrlHook = (proxyUrl) => {
+       has(target, prop) {
+         if (prop === 'ANTHROPIC_BASE_URL') {
+           syncDirectEnvWrite();
+-          return hasConfiguredUpstream();
++          return visibleBaseUrl() !== undefined;
+         }
+         return prop in target;
+       },
+       getOwnPropertyDescriptor(target, prop) {
+         if (prop === 'ANTHROPIC_BASE_URL') {
+           syncDirectEnvWrite();
+-          if (!hasConfiguredUpstream()) return undefined;
++          if (visibleBaseUrl() === undefined) return undefined;
+           return {
              configurable: true,
              enumerable: true,
              writable: true,
@@ -760,7 +790,16 @@ index b1fd237..97805c3 100644
            };
          }
          return Object.getOwnPropertyDescriptor(target, prop);
-@@ -1939,7 +1958,7 @@ const startAuthenticatedLoopbackProxy = () => {
+@@ -522,6 +538,8 @@ const scrubbedEnv = (env) => {
+           : undefined;
+     if (restored === undefined) delete src.ANTHROPIC_BASE_URL;
+     else src.ANTHROPIC_BASE_URL = restored;
++  } else if (inherited && isFirstPartyUrl(activeUpstreamBase)) {
++    src.ANTHROPIC_BASE_URL = activeUpstreamBase;
+   }
+   if (injectedModelCapsValue !== null) {
+     if (inherited || src.CLAUDE_CODE_MODEL_CAPABILITIES === injectedModelCapsValue) {
+@@ -1939,7 +1957,7 @@ const startAuthenticatedLoopbackProxy = () => {
    const proxyUrl = 'http://127.0.0.1:' + server.port + tokenPrefix;
    boundProxyUrl = proxyUrl;
    process.env[CFG.proxyEnvKey] = proxyUrl;
@@ -770,16 +809,18 @@ index b1fd237..97805c3 100644
  };
  
 diff --git a/src/aot/promptsAndRuntime.test.ts b/src/aot/promptsAndRuntime.test.ts
-index cfa5ecf..079430d 100644
+index cfa5ecf..c3e90ec 100644
 --- a/src/aot/promptsAndRuntime.test.ts
 +++ b/src/aot/promptsAndRuntime.test.ts
-@@ -1658,6 +1658,18 @@ const r2 = await (await fetch(process.env.ANTHROPIC_BASE_URL + '/v1/messages', {
+@@ -1658,6 +1658,20 @@ const r2 = await (await fetch(process.env.ANTHROPIC_BASE_URL + '/v1/messages', {
  })).json();
  if (r2.server !== 'late-b') throw new Error('expected late-b via Bun.env, got ' + JSON.stringify(r2));
  
 +process.env.ANTHROPIC_BASE_URL = 'https://api.anthropic.com';
-+if (process.env.ANTHROPIC_BASE_URL !== 'https://api.anthropic.com' || { ...process.env }.ANTHROPIC_BASE_URL !== 'https://api.anthropic.com') {
-+  throw new Error('an explicit Anthropic address must stay visible, got ' + process.env.ANTHROPIC_BASE_URL);
++for (let i = 0; i < 2; i++) {
++  if (process.env.ANTHROPIC_BASE_URL !== undefined || 'ANTHROPIC_BASE_URL' in process.env || 'ANTHROPIC_BASE_URL' in { ...process.env }) {
++    throw new Error('an explicit Anthropic address must read as not set, got ' + process.env.ANTHROPIC_BASE_URL);
++  }
 +}
 +if (process.env.APIConnectionTimeoutError !== proxyUrl) throw new Error('the API client lost the proxy');
 +const firstPartyChild = JSON.parse(Bun.spawnSync(['node', '-e', 'console.log(JSON.stringify({b:process.env.ANTHROPIC_BASE_URL||null,p:process.env.APIConnectionTimeoutError||null}))']).stdout.toString('utf8'));

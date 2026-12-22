@@ -28,8 +28,12 @@ async function certificates(directory) {
   return { key: await fs.readFile(path.join(directory, 'server.key')), cert: await fs.readFile(path.join(directory, 'server.pem')) };
 }
 
-/** Returns the differences between what both executables send to api.anthropic.com; an empty list means parity. */
-export async function compareFirstParty(stock, patched, directory, model) {
+/**
+ * Returns the differences between what both executables send to api.anthropic.com, prompt text aside, and between the
+ * tools the patched one sends there and to a gateway (`gatewayTools`): that text must be edited on both. An empty list
+ * means parity.
+ */
+export async function compareFirstParty(stock, patched, directory, model, gatewayTools) {
   await fs.mkdir(path.join(directory, 'work'), { recursive: true });
   let seen = [];
   const endpoint = https.createServer(await certificates(directory), (req, res) => {
@@ -62,9 +66,14 @@ export async function compareFirstParty(stock, patched, directory, model) {
     const env = { ...withoutSession(process.env), CLAUDE_CONFIG_DIR: path.join(directory, name), ANTHROPIC_API_KEY: 'sk-ant-mock',
       ANTHROPIC_BASE_URL: `https://${host}`, HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`, NO_PROXY: '127.0.0.1,localhost',
       NODE_EXTRA_CA_CERTS: path.join(directory, 'ca.pem'), DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
-    const result = await runPrint(binary, model, path.join(directory, 'work'), env);
+    // Like our launchers: the user settings point at the ChatGPT proxy and --settings overrides that.
+    await fs.mkdir(env.CLAUDE_CONFIG_DIR);
+    await fs.writeFile(path.join(env.CLAUDE_CONFIG_DIR, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9' } }));
+    const route = JSON.stringify({ env: { ANTHROPIC_BASE_URL: env.ANTHROPIC_BASE_URL } });
+    const result = await runPrint(binary, model, path.join(directory, 'work'), env, ['--settings', route]);
     const main = seen.find(r => r.body?.tools?.length);
     if (result.code !== 0 || !main) throw Error(`First-party request of the ${name} client failed (${result.code}): ${result.stderr || result.stdout}`.slice(0, 2000));
+    await fs.writeFile(path.join(directory, `${name}-request.json`), JSON.stringify(main.body, null, 1));
     return { paths: [...new Set(seen.map(r => r.path))].sort(), ...main };
   };
   try {
@@ -75,6 +84,9 @@ export async function compareFirstParty(stock, patched, directory, model) {
     for (const name of new Set([...Object.keys(a.headers), ...Object.keys(b.headers)])) if (!expectedHeaderChanges.has(name)) compare(`header ${name}`, a.headers[name], b.headers[name]);
     // Prompt edits may change how many text blocks there are, so blocks are compared for their cache settings only.
     for (const key of new Set([...Object.keys(a.body), ...Object.keys(b.body)])) if (!['tools', 'messages'].includes(key)) compare(`body ${key}`, shape(a.body[key]), shape(b.body[key]));
+    const describe = tools => Object.fromEntries(tools.map(t => [t.name, t.description]));
+    const [here, gateway] = [describe(b.body.tools), describe(gatewayTools)];
+    for (const name of new Set([...Object.keys(here), ...Object.keys(gateway)])) if (here[name] !== gateway[name]) differences.push({ what: `edited tool ${name}`, gateway: gateway[name] ?? null, patched: here[name] ?? null });
     return differences;
   } finally {
     endpoint.close();

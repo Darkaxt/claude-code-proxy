@@ -20,10 +20,11 @@ Linux only; `client/tweakcc-windows-pe.patch` adds Windows:
 - Files embedded in the bundle live under `B:/~BUN/root/` on Windows.
 - Windows can hold a new executable for a few seconds after its test runs; the
   final rename waits for it.
-- The patcher relays API requests through a local address inside the client. An
-  explicit `ANTHROPIC_BASE_URL=https://api.anthropic.com` (our launchers set it)
-  now stays visible to the client; showing it the relay address instead made it
-  drop first-party request headers and features.
+- The patcher relays API requests through a local address inside the client and
+  applies some prompt edits there. An explicit
+  `ANTHROPIC_BASE_URL=https://api.anthropic.com` (our launchers set it) now reads
+  as not set inside the client: showing it the relay address made it drop
+  first-party headers and features, and showing it the real one bypassed the relay.
 
 Any other layout is refused before a file is written. When upstream ships its own
 Windows support, drop the patch.
@@ -46,7 +47,8 @@ result, and then:
   model, against a local mock API (`capture-client-requests.mjs`: isolated config,
   dummy key, no network) and compares them;
 - compares what both send to `api.anthropic.com` itself, played by a local TLS
-  endpoint (`compare-first-party.mjs`): apart from prompt text they must match;
+  endpoint (`compare-first-party.mjs`): apart from prompt text they must match,
+  and the patched one must carry the same edited tools as on a gateway;
 - makes one benign request and one authorization-scenario request on the ChatGPT
   and on the Anthropic route (`probe-client.mjs`, `probe-client-authorization.mjs`).
   These are never retried.

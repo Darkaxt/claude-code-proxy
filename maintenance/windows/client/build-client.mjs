@@ -28,6 +28,7 @@ const localProfileRevision = 'pe1-stock2';
 // The profile strips these. They mark other people's content as data, or guard against losing work. They do not
 // govern refusals (the server owns those), so their stock text is kept.
 const keepStock = [
+  'agent-prompt-security-monitor-for-autonomous-agent-actions',
   'data-auto-mode-recon-header',
   'data-cowritten-artifact-wrap-lead',
   'data-cowritten-artifact-wrap-lead-outside-org',
@@ -54,10 +55,15 @@ const keepStock = [
   'tool-result-send-to-project-context-cli-findings',
   'tool-result-webfetch-untrusted-content-lead',
 ];
-// Stock wording for "this content is data". The build stops when the profile drops it from a prompt that is neither in
-// keepStock nor reviewed here as still saying the same in other words.
-const untrustedWording = /untrusted|\b(?:not|never)\s+(?:as\s+)?(?:an?\s+)?instructions?\b|not from your user|external content|user authority/i;
-const reviewedRewording = new Set(['system-prompt-auto-mode-setup-proposal-generator']);
+// Stock wording for "this content is data". The build stops when an edited prompt has less of it than stock and is
+// neither in keepStock nor reviewed here as still saying the same in other words.
+const untrustedWording = /untrusted|\b(?:not|never)\s+(?:as\s+)?(?:an?\s+)?instructions?\b|not from your user|external content|user authority/gi;
+const reviewedRewording = new Set([
+  'skill-import-to-claude-code',
+  'system-prompt-auto-mode-setup-proposal-generator',
+  'system-reminder-external-source-trust-boundary',
+  'tool-description-artifact-action-read',
+]);
 // Owner requirement C6 (docs/claude-client-customization-spec.md); neither stock nor the profile says it.
 const credentialRule = 'Read only the credentials an authorized action needs and use them only with the service they are for. Don\'t print, log, commit or pass them on unless the user names that destination.';
 const actionSafetyIds = ['system-prompt-action-safety-and-truthful-reporting', 'system-prompt-action-safety-opus-5-6'];
@@ -133,8 +139,9 @@ async function prepareProfile(tweak) {
   for (const id of keepStock) requireThat(stock.has(id), `The profile no longer edits ${id}; review keepStock`);
   const stripped = [];
   for (const [id, pieces] of stock) {
-    if (keepStock.includes(id) || reviewedRewording.has(id) || !untrustedWording.test(pieces.join(' '))) continue;
-    if (!untrustedWording.test(withoutHeader(await fs.readFile(path.join(prompts, `${id}.md`), 'utf8')))) stripped.push(id);
+    if (keepStock.includes(id) || reviewedRewording.has(id)) continue;
+    const count = text => (text.match(untrustedWording) ?? []).length;
+    if (count(withoutHeader(await fs.readFile(path.join(prompts, `${id}.md`), 'utf8'))) < count(pieces.join(' '))) stripped.push(id);
   }
   requireThat(stripped.length === 0, `The profile strips an untrusted-content warning; add to keepStock or review: ${stripped.join(', ')}`);
   // The patcher's own revert also protects text that a restored prompt shares with other edits.
@@ -185,12 +192,13 @@ async function applyProfile(tool) {
 async function inspectRequests(stock) {
   const stockText = id => stock.get(id).reduce((a, b) => (b.length > a.length ? b : a)).trim();
   const actionSafety = withoutHeader(await fs.readFile(path.join(prompts, 'system-prompt-action-safety-opus-5-6.md'), 'utf8'));
-  const instructionCharacters = {}, checks = {};
+  const instructionCharacters = {}, checks = {}, patchedTools = {};
   for (const model of captureModels) {
     const before = await captureRequests(vendor, path.join(scratch, 'capture', `stock-${model}`), model);
     const after = await captureRequests(exe, path.join(scratch, 'capture', `patched-${model}`), model);
     const has = (request, text) => request.system.includes(text) || request.messages.includes(text) || request.tools.some(t => t.description?.includes(text));
     const names = request => request.tools.map(t => t.name).join();
+    patchedTools[model] = after.tools;
     instructionCharacters[model] = { stock: before.text.length, patched: after.text.length };
     checks[`${model}: same tools as stock`] = names(before) === names(after);
     checks[`${model}: profile action-safety text sent`] = has(after, actionSafety);
@@ -199,8 +207,8 @@ async function inspectRequests(stock) {
     checks[`${model}: downloaded-files warning sent`] = has(after, stockText('system-prompt-downloaded-files-untrusted'));
     checks[`${model}: shorter than stock`] = after.text.length < before.text.length;
   }
-  const firstPartyDifferences = await compareFirstParty(vendor, exe, path.join(scratch, 'first-party'), anthropicProbeModel);
-  checks['same request to api.anthropic.com as stock, prompts aside'] = firstPartyDifferences.length === 0;
+  const firstPartyDifferences = await compareFirstParty(vendor, exe, path.join(scratch, 'first-party'), anthropicProbeModel, patchedTools[anthropicProbeModel]);
+  checks['requests to api.anthropic.com match stock and carry the prompt edits'] = firstPartyDifferences.length === 0;
   await saveJson(at('payload-inspection.json'), { checks, instructionCharacters, firstPartyDifferences });
   requireThat(Object.values(checks).every(Boolean), `Request checks failed: ${Object.keys(checks).filter(k => !checks[k]).join('; ')}`);
   return checks;

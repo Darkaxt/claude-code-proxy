@@ -22,9 +22,9 @@ export function mockReply(res, model) {
 export const withoutSession = env => Object.fromEntries(Object.entries(env).filter(([name]) => !/^(CLAUDE|ANTHROPIC_)/.test(name)));
 
 /** One print-mode turn; PowerShell is on because that is this machine's primary shell. */
-export function runPrint(binary, model, cwd, env) {
+export function runPrint(binary, model, cwd, env, extra = []) {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, ['--print', 'Reply with MOCK_OK.', '--model', model, '--output-format', 'json', '--no-session-persistence', '--dangerously-skip-permissions'],
+    const child = spawn(binary, ['--print', 'Reply with MOCK_OK.', '--model', model, '--output-format', 'json', '--no-session-persistence', '--dangerously-skip-permissions', ...extra],
       { cwd, windowsHide: true, env: { ...env, CLAUDE_CODE_USE_POWERSHELL_TOOL: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '', stderr = '';
     child.stdout.on('data', b => stdout += b);
