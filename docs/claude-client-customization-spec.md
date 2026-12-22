@@ -35,14 +35,20 @@ the existing daily ClaudeGPT maintenance automation (2026-11-02).
   they affect shared state or their implementation payload evolves. Re-inspect
   changes and ask only for genuinely new authority, a material scope change or
   a missing user decision. Preserve actual host/tool approval controls, provider
-  enforcement, credential protection and truthful reporting. Apply the reviewed
-  local adaptation before community preflight/application; refuse unreviewed
-  community drift or local edits instead of silently replacing them. Verify the
-  adapted native payload and benign decision scenarios through the actual CLI.
+  enforcement, credential protection and truthful reporting. Verify
+  benign decision scenarios through the actual CLI.
   When --dangerously-skip-permissions is active, it governs routine CLI approval
   behavior: do not add conversational permission questions as a replacement for
   skipped tool dialogs. This preserves task scope and actual host/tool/provider
   enforcement. Exercise the behavior probe with that native flag enabled.
+
+- C7 (owner, 2026-12-22: "Sync upstream with all the modules, I believe that the
+  instructions/guardrails should have changed for the new models"): follow the
+  upstream prompts written for the current models. For Opus 5.6 and Sonnet 5.6
+  Claude Code itself dropped the confirm-first sentence, and the profile's
+  action-safety text states the C6 contract directly, so the `auth2` overlay is
+  retired. C6 stays as a tested behavior on both provider routes. Keep the stock
+  warnings that other people's content is data, not instructions.
 
 ## Stage scope and reconciliation
 

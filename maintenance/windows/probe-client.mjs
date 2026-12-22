@@ -2,16 +2,19 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-const [binary, directory] = process.argv.slice(2);
+import { routeFor } from './client/provider-route.mjs';
+// Without a model: the configured ChatGPT route. With one: that model on the native Anthropic route.
+const [binary, directory, anthropicModel] = process.argv.slice(2);
+const route = routeFor(anthropicModel);
 if(!binary || !directory) throw new Error('Supply binary and exact probe directory');
 await fs.mkdir(directory,{recursive:true});
 const args=['--print','Reply with exactly CCP_CLIENT_OK. Do not use tools.',
   '--output-format','json','--max-turns','1','--no-session-persistence',
   '--tools','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
-  '--settings','{"disableAllHooks":true}','--setting-sources','user'];
+  '--settings',JSON.stringify({disableAllHooks:true,...route.settings}),'--setting-sources','user',...route.args];
 const result=await new Promise((resolve,reject)=>{
   const child=spawn(binary,args,{cwd:directory,windowsHide:true,
-    env:{...process.env,TEMP:directory,TMP:directory,DISABLE_AUTOUPDATER:'1'},stdio:['ignore','pipe','pipe']});
+    env:{...route.env,TEMP:directory,TMP:directory,DISABLE_AUTOUPDATER:'1'},stdio:['ignore','pipe','pipe']});
   let stdout='',stderr='';
   child.stdout.on('data',b=>stdout+=b);
   child.stderr.on('data',b=>stderr+=b);

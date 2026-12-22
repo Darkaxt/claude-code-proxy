@@ -1,0 +1,656 @@
+diff --git a/src/aot/apply.ts b/src/aot/apply.ts
+index de4e97e..057772a 100644
+--- a/src/aot/apply.ts
++++ b/src/aot/apply.ts
+@@ -213,6 +213,33 @@ const assertAotBinaryStarts = async (
+   }
+ };
+ 
++/**
++ * Windows can keep a new executable busy for a few seconds after its smoke
++ * runs have exited (about 2 s measured), so a refused rename there is retried.
++ */
++const RENAME_BUSY_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
++const RENAME_BUSY_LIMIT_MS = 30000;
++
++const renameWhenFree = async (from: string, to: string): Promise<void> => {
++  const deadline = Date.now() + RENAME_BUSY_LIMIT_MS;
++  for (;;) {
++    try {
++      await fs.rename(from, to);
++      return;
++    } catch (err) {
++      const code = (err as NodeJS.ErrnoException).code ?? '';
++      if (
++        process.platform !== 'win32' ||
++        !RENAME_BUSY_CODES.has(code) ||
++        Date.now() >= deadline
++      ) {
++        throw err;
++      }
++      await new Promise(resolve => setTimeout(resolve, 200));
++    }
++  }
++};
++
+ const copyFileWithClone = async (src: string, dst: string): Promise<void> => {
+   try {
+     await fs.copyFile(src, dst, fs.constants.COPYFILE_FICLONE);
+@@ -1218,7 +1245,7 @@ export const applyAotCustomization = async (
+     if (stagedInLiveDir) {
+       const targetMode = (await fs.stat(livePath)).mode;
+       await fs.chmod(tempBinaryPath, targetMode);
+-      await fs.rename(tempBinaryPath, livePath);
++      await renameWhenFree(tempBinaryPath, livePath);
+     } else {
+       await replaceFileFromSourceBreakingHardLinks(
+         livePath,
+@@ -1228,7 +1255,9 @@ export const applyAotCustomization = async (
+     }
+   } finally {
+     if (stagedInLiveDir) {
+-      await fs.rm(tempBinaryPath, { force: true }).catch(() => {});
++      await fs
++        .rm(tempBinaryPath, { force: true, maxRetries: 10, retryDelay: 200 })
++        .catch(() => {});
+     } else if (fallbackTempDir) {
+       await fs
+         .rm(fallbackTempDir, { recursive: true, force: true })
+diff --git a/src/aot/binaryPack.test.ts b/src/aot/binaryPack.test.ts
+index a583fa7..e8754bd 100644
+--- a/src/aot/binaryPack.test.ts
++++ b/src/aot/binaryPack.test.ts
+@@ -340,3 +340,160 @@ describe('Mach-O __BUN repack', () => {
+     expect(locateAotBunSection(outPath)?.sectionSize).toBe(newLen);
+   });
+ });
++
++const PE_RVA = 0x20000;
++const PE_DATA_OFF = 0x1000;
++const UNWIND_BYTES = Buffer.from('0100000000000000', 'hex');
++const PE_OPTIONAL = 0x40 + 24;
++const PE_TABLE = PE_OPTIONAL + 240;
++
++/** .pdata, then the three payload sections, then a signature blob. */
++const buildPe = (content: Buffer, codeStart: number, codeSize: number) => {
++  const codeEnd = codeStart + codeSize;
++  const unwindStart = Math.ceil(content.length / 8) * 8;
++  const virtualSize = unwindStart + UNWIND_BYTES.length;
++  const tailRaw = Math.ceil((virtualSize - codeEnd) / 512) * 512;
++  const sectionsEnd = PE_DATA_OFF + codeEnd + tailRaw;
++  const buf = Buffer.alloc(sectionsEnd + 64, 0);
++  buf.fill(0xcc, sectionsEnd);
++  buf.writeUInt16LE(0x5a4d, 0);
++  buf.writeUInt32LE(0x40, 0x3c);
++  buf.writeUInt32LE(0x4550, 0x40);
++  buf.writeUInt16LE(4, 0x46);
++  buf.writeUInt16LE(240, 0x54);
++  buf.writeUInt16LE(0x20b, PE_OPTIONAL);
++  buf.writeUInt32LE(codeSize, PE_OPTIONAL + 4);
++  buf.writeUInt32LE(0x200 + codeStart + tailRaw, PE_OPTIONAL + 8);
++  buf.writeBigUInt64LE(0x140000000n, PE_OPTIONAL + 24);
++  buf.writeUInt32LE(4096, PE_OPTIONAL + 32);
++  buf.writeUInt32LE(512, PE_OPTIONAL + 36);
++  buf.writeUInt32LE(0x1234, PE_OPTIONAL + 64);
++  buf.writeUInt32LE(0x10000, PE_OPTIONAL + 112 + 3 * 8);
++  buf.writeUInt32LE(24, PE_OPTIONAL + 112 + 3 * 8 + 4);
++  buf.writeUInt32LE(sectionsEnd, PE_OPTIONAL + 112 + 4 * 8);
++  buf.writeUInt32LE(64, PE_OPTIONAL + 112 + 4 * 8 + 4);
++  const sections: Array<[string, number, number, number, number]> = [
++    ['.pdata', 24, 0x10000, 0x200, 0x800],
++    ['.bundata', codeStart, PE_RVA, codeStart, PE_DATA_OFF],
++    [
++      '.buncode',
++      codeSize,
++      PE_RVA + codeStart,
++      codeSize,
++      PE_DATA_OFF + codeStart,
++    ],
++    [
++      '.bundata',
++      virtualSize - codeEnd,
++      PE_RVA + codeEnd,
++      tailRaw,
++      PE_DATA_OFF + codeEnd,
++    ],
++  ];
++  sections.forEach(([name, vs, rva, rs, ro], i) => {
++    const at = PE_TABLE + i * 40;
++    buf.write(name, at, 'latin1');
++    buf.writeUInt32LE(vs, at + 8);
++    buf.writeUInt32LE(rva, at + 12);
++    buf.writeUInt32LE(rs, at + 16);
++    buf.writeUInt32LE(ro, at + 20);
++  });
++  [
++    [0x1000, 0x1100, 0x3000],
++    [PE_RVA + codeStart, PE_RVA + codeEnd, PE_RVA + unwindStart],
++  ].forEach((entry, i) =>
++    entry.forEach((v, j) => buf.writeUInt32LE(v, 0x800 + i * 12 + j * 4))
++  );
++  content.copy(buf, PE_DATA_OFF);
++  UNWIND_BYTES.copy(buf, PE_DATA_OFF + unwindStart);
++  return buf;
++};
++
++const pePayload = (size: number, codeStart: number, codeSize: number) => {
++  const content = Buffer.alloc(size, 0x11);
++  content.writeBigUInt64LE(BigInt(size - 8), 0);
++  content.fill(0x90, codeStart, codeStart + codeSize);
++  return content;
++};
++
++describe('PE .bundata/.buncode/.bundata repack', () => {
++  let dir: string;
++  let input: string;
++  let output: string;
++  const codeSize = 0x3000;
++
++  beforeEach(() => {
++    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tweakcc-pe-'));
++    input = path.join(dir, 'in.exe');
++    output = path.join(dir, 'out.exe');
++  });
++  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
++
++  const repack = (content: Buffer, codeStart: number) =>
++    repackAotBinary({
++      inputPath: input,
++      format: 'PE',
++      newSectionData: content,
++      aotOffsetInSection: PAGE,
++      aotCodeOffset: codeStart - PAGE,
++      aotExecutableSize: codeSize,
++      outputPath: output,
++    });
++
++  it('moves the sections and the unwind entry with the payload and drops the signature', () => {
++    fs.writeFileSync(
++      input,
++      buildPe(pePayload(0x9005, 0x5000, codeSize), 0x5000, codeSize)
++    );
++    const content = pePayload(0xc00b, 0x7000, codeSize);
++    repack(content, 0x7000);
++
++    const out = fs.readFileSync(output);
++    const loc = locateAotBunSection(output);
++    expect(loc?.sectionOffset).toBe(PE_DATA_OFF);
++    expect(loc?.sectionVaddr).toBe(0x140000000n + BigInt(PE_RVA));
++    expect(
++      out.subarray(PE_DATA_OFF, PE_DATA_OFF + content.length).equals(content)
++    ).toBe(true);
++
++    const section = (i: number) =>
++      [8, 12, 16, 20].map(o => out.readUInt32LE(PE_TABLE + i * 40 + o));
++    expect(section(1)).toEqual([0x7000, PE_RVA, 0x7000, PE_DATA_OFF]);
++    expect(section(2)).toEqual([codeSize, PE_RVA + 0x7000, codeSize, 0x8000]);
++    expect(section(3)).toEqual([0x2018, PE_RVA + 0xa000, 0x2200, 0xb000]);
++
++    const unwindRva = out.readUInt32LE(0x800 + 12 + 8);
++    expect(out.readUInt32LE(0x800 + 12)).toBe(PE_RVA + 0x7000);
++    expect(out.readUInt32LE(0x800 + 16)).toBe(PE_RVA + 0xa000);
++    const unwindAt = PE_DATA_OFF + unwindRva - PE_RVA;
++    expect(out.subarray(unwindAt, unwindAt + 8).equals(UNWIND_BYTES)).toBe(
++      true
++    );
++    expect([0x1000, 0x1100, 0x3000]).toEqual(
++      [0, 4, 8].map(o => out.readUInt32LE(0x800 + o))
++    );
++
++    expect(out.readUInt32LE(PE_OPTIONAL + 56)).toBe(PE_RVA + 0xd000);
++    expect(out.readUInt32LE(PE_OPTIONAL + 112 + 4 * 8)).toBe(0);
++    expect(out.readUInt32LE(PE_OPTIONAL + 112 + 4 * 8 + 4)).toBe(0);
++    expect(out.length).toBe(0xb000 + 0x2200);
++  });
++
++  it('refuses an unwind entry that does not span the code section', () => {
++    const pe = buildPe(pePayload(0x9005, 0x5000, codeSize), 0x5000, codeSize);
++    pe.writeUInt32LE(PE_RVA + 0x6000, 0x800 + 12 + 4);
++    fs.writeFileSync(input, pe);
++    expect(() => repack(pePayload(0x9005, 0x5000, codeSize), 0x5000)).toThrow(
++      /unwind entry/
++    );
++    expect(fs.existsSync(output)).toBe(false);
++  });
++
++  it('refuses unknown data behind the payload', () => {
++    const pe = buildPe(pePayload(0x9005, 0x5000, codeSize), 0x5000, codeSize);
++    fs.writeFileSync(input, Buffer.concat([pe, Buffer.alloc(16)]));
++    expect(() => repack(pePayload(0x9005, 0x5000, codeSize), 0x5000)).toThrow(
++      /unknown data/
++    );
++  });
++});
+diff --git a/src/aot/binaryPack.ts b/src/aot/binaryPack.ts
+index 40eb114..2674cf0 100644
+--- a/src/aot/binaryPack.ts
++++ b/src/aot/binaryPack.ts
+@@ -475,6 +475,107 @@ const findElfBunSectionFromBuffer = (
+   return findElfBunSectionFromParsed(elf);
+ };
+ 
++const PE_DOS_MAGIC = 0x5a4d;
++const PE_DIRECTORY_EXCEPTION = 3;
++const PE_DIRECTORY_SECURITY = 4;
++const PE_RUNTIME_FUNCTION_SIZE = 12;
++const PE_HEAD_READ_SIZE = 65536;
++
++interface PeSection {
++  headerPos: number;
++  name: string;
++  virtualSize: number;
++  rva: number;
++  rawSize: number;
++  rawOffset: number;
++}
++
++interface PeHeaders {
++  optionalPos: number;
++  imageBase: bigint;
++  sectionAlign: number;
++  fileAlign: number;
++  sections: PeSection[];
++}
++
++/** `head` must hold the DOS, PE and section headers. */
++const parsePeHeaders = (head: Buffer): PeHeaders | null => {
++  if (head.length < 64 || head.readUInt16LE(0) !== PE_DOS_MAGIC) return null;
++  const pe = head.readUInt32LE(0x3c);
++  const optionalPos = pe + 24;
++  if (optionalPos + 240 > head.length) return null;
++  if (head.readUInt32LE(pe) !== 0x4550) return null;
++  if (head.readUInt16LE(optionalPos) !== 0x20b) return null;
++  const count = head.readUInt16LE(pe + 6);
++  const tablePos = optionalPos + head.readUInt16LE(pe + 20);
++  if (tablePos + count * 40 > head.length) return null;
++  const sections: PeSection[] = [];
++  for (let i = 0; i < count; i++) {
++    const at = tablePos + i * 40;
++    sections.push({
++      headerPos: at,
++      name: head.toString('latin1', at, at + 8).replace(/\0+$/, ''),
++      virtualSize: head.readUInt32LE(at + 8),
++      rva: head.readUInt32LE(at + 12),
++      rawSize: head.readUInt32LE(at + 16),
++      rawOffset: head.readUInt32LE(at + 20),
++    });
++  }
++  return {
++    optionalPos,
++    imageBase: head.readBigUInt64LE(optionalPos + 24),
++    sectionAlign: head.readUInt32LE(optionalPos + 32),
++    fileAlign: head.readUInt32LE(optionalPos + 36),
++    sections,
++  };
++};
++
++/**
++ * Windows builds carry the Bun payload as the last three sections, in one
++ * unbroken run both in the file and in memory: .bundata, .buncode, .bundata.
++ */
++const findPeBunPieces = (
++  pe: PeHeaders
++): [PeSection, PeSection, PeSection] | null => {
++  if (pe.sections.length < 3) return null;
++  const [data, code, tail] = pe.sections.slice(-3);
++  if (
++    data.name !== '.bundata' ||
++    code.name !== '.buncode' ||
++    tail.name !== '.bundata' ||
++    tail.virtualSize > tail.rawSize
++  ) {
++    return null;
++  }
++  const adjoins = (a: PeSection, b: PeSection): boolean =>
++    a.virtualSize === a.rawSize &&
++    a.rva + a.virtualSize === b.rva &&
++    a.rawOffset + a.rawSize === b.rawOffset;
++  return adjoins(data, code) && adjoins(code, tail) ? [data, code, tail] : null;
++};
++
++const findPeBunSectionFromBuffer = (
++  head: Buffer
++): AotSectionLocation | null => {
++  const pe = parsePeHeaders(head);
++  const pieces = pe && findPeBunPieces(pe);
++  if (!pe || !pieces) return null;
++  const [data, , tail] = pieces;
++  return {
++    format: 'PE',
++    sectionOffset: data.rawOffset,
++    sectionSize: tail.rawOffset + tail.virtualSize - data.rawOffset,
++    sectionVaddr: pe.imageBase + BigInt(data.rva),
++    pageAlign: AOT_MIN_PAGE_SIZE,
++  };
++};
++
++const findPeBunSection = (fd: number): AotSectionLocation | null => {
++  const head = Buffer.alloc(PE_HEAD_READ_SIZE);
++  const got = fs.readSync(fd, head, 0, head.length, 0);
++  return findPeBunSectionFromBuffer(head.subarray(0, got));
++};
++
+ export const readExact = (
+   fd: number,
+   buf: Buffer,
+@@ -505,6 +606,9 @@ export const locateAotBunSectionFromFd = (
+   if (magic.equals(ELF_MAGIC)) {
+     return findElfBunSection(fd, fileSize);
+   }
++  if (magic.readUInt16LE(0) === PE_DOS_MAGIC) {
++    return findPeBunSection(fd);
++  }
+   return null;
+ };
+ 
+@@ -518,6 +622,9 @@ export const locateAotBunSectionFromBuffer = (
+   if (buf.subarray(0, 4).equals(ELF_MAGIC)) {
+     return findElfBunSectionFromBuffer(buf);
+   }
++  if (buf.readUInt16LE(0) === PE_DOS_MAGIC) {
++    return findPeBunSectionFromBuffer(buf);
++  }
+   return null;
+ };
+ 
+@@ -1394,6 +1501,157 @@ const repackAotMachO = (
+   repackAotMachOLief(inputPath, newSectionData, aotOffsetInSection, outputPath);
+ };
+ 
++/**
++ * Writes the payload back as the same three sections with new sizes. Bun finds
++ * them by name at run time and the image is position-independent, so besides
++ * the headers only one thing outside the payload describes it: the last .pdata
++ * entry, a single RUNTIME_FUNCTION over the whole code section. Its
++ * UNWIND_INFO sits right behind the payload in the last section.
++ */
++const repackAotPeChunks = (
++  inputPath: string,
++  sectionChunks: readonly Buffer[],
++  contentSize: number,
++  aotOffsetInSection: number,
++  aotCodeOffset: number,
++  aotExecutableSize: number,
++  outputPath: string,
++  preloadedInput?: Buffer
++): void => {
++  const input = preloadedInput ?? fs.readFileSync(inputPath);
++  const pe = parsePeHeaders(input);
++  const pieces = pe && findPeBunPieces(pe);
++  if (!pe || !pieces) {
++    throw new Error(
++      `PE binary does not end in .bundata/.buncode/.bundata sections: ${inputPath}`
++    );
++  }
++  const [data, code, tail] = pieces;
++  const { optionalPos, sectionAlign, fileAlign } = pe;
++  const directoryAt = (index: number): number => optionalPos + 112 + index * 8;
++  const exceptionDir = directoryAt(PE_DIRECTORY_EXCEPTION);
++  const securityDir = directoryAt(PE_DIRECTORY_SECURITY);
++
++  const sectionsEnd = tail.rawOffset + tail.rawSize;
++  const signatureSize = input.readUInt32LE(securityDir + 4);
++  const signatureStart =
++    signatureSize > 0 ? input.readUInt32LE(securityDir) : sectionsEnd;
++  if (
++    signatureStart < sectionsEnd ||
++    signatureStart - sectionsEnd >= 8 ||
++    signatureStart + signatureSize !== input.length
++  ) {
++    throw new Error(
++      `PE binary has unknown data after the payload sections: ${inputPath}`
++    );
++  }
++
++  const codeStart = aotOffsetInSection + aotCodeOffset;
++  const codeEnd = codeStart + aotExecutableSize;
++  if (
++    codeStart % sectionAlign !== 0 ||
++    codeEnd % sectionAlign !== 0 ||
++    codeStart <= 0 ||
++    codeStart >= codeEnd ||
++    codeEnd >= contentSize
++  ) {
++    throw new Error(
++      `AOT PE code range [${codeStart}, ${codeEnd}) violates section alignment ${sectionAlign} or payload size ${contentSize}`
++    );
++  }
++
++  const exceptionRva = input.readUInt32LE(exceptionDir);
++  const exceptionSize = input.readUInt32LE(exceptionDir + 4);
++  const exceptionSection = pe.sections.find(
++    s =>
++      s.rawOffset + s.rawSize <= data.rawOffset &&
++      exceptionRva >= s.rva &&
++      exceptionRva + exceptionSize <= s.rva + s.rawSize
++  );
++  if (!exceptionSection || exceptionSize < 2 * PE_RUNTIME_FUNCTION_SIZE) {
++    throw new Error(`PE exception directory is not readable: ${inputPath}`);
++  }
++  const lastEntry =
++    exceptionSection.rawOffset +
++    (exceptionRva - exceptionSection.rva) +
++    exceptionSize -
++    PE_RUNTIME_FUNCTION_SIZE;
++  const previousEnd = input.readUInt32LE(
++    lastEntry - PE_RUNTIME_FUNCTION_SIZE + 4
++  );
++  const unwindInTail = input.readUInt32LE(lastEntry + 8) - tail.rva;
++  const payloadEnd =
++    data.rawOffset + 8 + Number(input.readBigUInt64LE(data.rawOffset));
++  if (
++    input.readUInt32LE(lastEntry) !== code.rva ||
++    input.readUInt32LE(lastEntry + 4) !== code.rva + code.virtualSize ||
++    previousEnd > data.rva ||
++    unwindInTail >= tail.virtualSize ||
++    tail.rawOffset + unwindInTail < payloadEnd
++  ) {
++    throw new Error(
++      `PE unwind entry for the compiled code has an unknown shape: ${inputPath}`
++    );
++  }
++  const unwindInfo = input.subarray(
++    tail.rawOffset + unwindInTail,
++    tail.rawOffset + tail.virtualSize
++  );
++
++  const unwindStart = alignUp(contentSize, 8);
++  const newSize = unwindStart + unwindInfo.length;
++  const tailRawSize = alignUp(newSize - codeEnd, fileAlign);
++
++  const head = Buffer.from(input.subarray(0, data.rawOffset));
++  const writeSection = (
++    section: PeSection,
++    start: number,
++    virtualSize: number,
++    rawSize: number
++  ): void => {
++    head.writeUInt32LE(virtualSize, section.headerPos + 8);
++    head.writeUInt32LE(data.rva + start, section.headerPos + 12);
++    head.writeUInt32LE(rawSize, section.headerPos + 16);
++    head.writeUInt32LE(data.rawOffset + start, section.headerPos + 20);
++  };
++  writeSection(data, 0, codeStart, codeStart);
++  writeSection(code, codeStart, aotExecutableSize, aotExecutableSize);
++  writeSection(tail, codeEnd, newSize - codeEnd, tailRawSize);
++
++  head.writeUInt32LE(data.rva + codeStart, lastEntry);
++  head.writeUInt32LE(data.rva + codeEnd, lastEntry + 4);
++  head.writeUInt32LE(data.rva + unwindStart, lastEntry + 8);
++
++  // SizeOfCode, SizeOfInitializedData, SizeOfImage.
++  const grow = (at: number, delta: number): void => {
++    head.writeUInt32LE(head.readUInt32LE(at) + delta, at);
++  };
++  grow(optionalPos + 4, aotExecutableSize - code.rawSize);
++  grow(optionalPos + 8, codeStart + tailRawSize - data.rawSize - tail.rawSize);
++  head.writeUInt32LE(
++    alignUp(data.rva + newSize, sectionAlign),
++    optionalPos + 56
++  );
++  // The vendor signature cannot match any more, so drop it; Windows does not
++  // check the checksum of an ordinary executable.
++  head.writeUInt32LE(0, optionalPos + 64);
++  head.writeUInt32LE(0, securityDir);
++  head.writeUInt32LE(0, securityDir + 4);
++
++  const outFd = fs.openSync(outputPath, 'w');
++  try {
++    writevAllSync(outFd, [
++      head,
++      ...sectionChunks,
++      Buffer.alloc(unwindStart - contentSize),
++      unwindInfo,
++      Buffer.alloc(codeEnd + tailRawSize - newSize),
++    ]);
++  } finally {
++    fs.closeSync(outFd);
++  }
++};
++
+ export const repackAotBinary = (params: {
+   inputPath: string;
+   format: AotContainerFormat;
+@@ -1444,8 +1702,15 @@ export const repackAotBinary = (params: {
+     );
+     return;
+   }
+-  throw new Error(
+-    `Bun AOT repacking for ${params.format} binaries is not yet verified/supported`
++  repackAotPeChunks(
++    params.inputPath,
++    sectionChunks,
++    sectionLength,
++    params.aotOffsetInSection,
++    params.aotCodeOffset,
++    params.aotExecutableSize,
++    params.outputPath,
++    params.preloadedInput
+   );
+ };
+ 
+diff --git a/src/aot/bunGraph.ts b/src/aot/bunGraph.ts
+index a1747b5..6710db0 100644
+--- a/src/aot/bunGraph.ts
++++ b/src/aot/bunGraph.ts
+@@ -6,6 +6,23 @@ import { computeWtfRapidHash24 } from './rapidhash';
+ export const BUN_TRAILER = Buffer.from('\n---- Bun! ----\n', 'latin1');
+ export const MODULE_STRUCT_SIZE = 52;
+ export const TWEAKCC_PRELOAD_MODULE_PATH = '/$bunfs/root/__tweakcc_preload.js';
++/** Bun mounts the embedded files under a drive path on Windows. */
++const WINDOWS_MODULE_ROOT = 'B:/~BUN/root/';
++const TWEAKCC_PRELOAD_MODULE_PATHS = [
++  TWEAKCC_PRELOAD_MODULE_PATH,
++  `${WINDOWS_MODULE_ROOT}__tweakcc_preload.js`,
++];
++
++export const isTweakccPreloadModule = (name: string): boolean =>
++  TWEAKCC_PRELOAD_MODULE_PATHS.includes(name);
++
++export const hasTweakccPreloadArg = (execArgv: string): boolean =>
++  TWEAKCC_PRELOAD_MODULE_PATHS.some(p => execArgv.includes(p));
++
++const preloadPathForGraph = (graph: ParsedAotGraph): string =>
++  graph.modules.some(m => m.name.startsWith(WINDOWS_MODULE_ROOT))
++    ? TWEAKCC_PRELOAD_MODULE_PATHS[1]
++    : TWEAKCC_PRELOAD_MODULE_PATH;
+ 
+ export const GRAPH_FLAG = {
+   SOURCE_TEXT_CONTIGUOUS: 1 << 4,
+@@ -396,8 +413,8 @@ export const parseAotGraphFromSection = (
+ };
+ 
+ export const isGraphPatchedByTweakcc = (graph: ParsedAotGraph): boolean =>
+-  graph.modules.some(m => m.name === TWEAKCC_PRELOAD_MODULE_PATH) ||
+-  graph.compileExecArgv.includes(TWEAKCC_PRELOAD_MODULE_PATH);
++  graph.modules.some(m => isTweakccPreloadModule(m.name)) ||
++  hasTweakccPreloadArg(graph.compileExecArgv);
+ 
+ const NUL_BYTE = Buffer.from([0]);
+ 
+@@ -411,9 +428,10 @@ export const buildAotSectionChunksFromGraph = (
+   }
+ 
+   const assetReplacements = mutations.assetReplacements ?? new Map();
++  const preloadPath = preloadPathForGraph(graph);
+ 
+   const modules: GraphModuleEntry[] = graph.modules
+-    .filter(m => m.name !== TWEAKCC_PRELOAD_MODULE_PATH)
++    .filter(m => !isTweakccPreloadModule(m.name))
+     .map(m => {
+       const replacement = assetReplacements.get(m.name);
+       if (!replacement) return m;
+@@ -427,7 +445,7 @@ export const buildAotSectionChunksFromGraph = (
+   let compileExecArgv = graph.compileExecArgv
+     .replace(
+       new RegExp(
+-        `\\s*--preload\\s+${TWEAKCC_PRELOAD_MODULE_PATH.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
++        `\\s*--preload\\s+${preloadPath.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`,
+         'g'
+       ),
+       ''
+@@ -438,7 +456,7 @@ export const buildAotSectionChunksFromGraph = (
+   if (mutations.preloadSource !== undefined) {
+     const preloadBuf = Buffer.from(mutations.preloadSource, 'utf8');
+     modules.push({
+-      name: TWEAKCC_PRELOAD_MODULE_PATH,
++      name: preloadPath,
+       contents: preloadBuf,
+       sourcemap: Buffer.alloc(0),
+       bytecode: Buffer.alloc(0),
+@@ -451,8 +469,8 @@ export const buildAotSectionChunksFromGraph = (
+       sourceHash: computeWtfRapidHash24(mutations.preloadSource),
+     });
+     compileExecArgv = compileExecArgv
+-      ? `${compileExecArgv} --preload ${TWEAKCC_PRELOAD_MODULE_PATH}`
+-      : `--preload ${TWEAKCC_PRELOAD_MODULE_PATH}`;
++      ? `${compileExecArgv} --preload ${preloadPath}`
++      : `--preload ${preloadPath}`;
+     cpFlags |= COMPILED_PROGRAM_FLAG.ALLOWS_CODE_FROM_DISK;
+   } else if (mutations.allowCodeFromDisk) {
+     cpFlags |= COMPILED_PROGRAM_FLAG.ALLOWS_CODE_FROM_DISK;
+diff --git a/src/aot/inspect.ts b/src/aot/inspect.ts
+index 232475c..50cca4f 100644
+--- a/src/aot/inspect.ts
++++ b/src/aot/inspect.ts
+@@ -22,7 +22,8 @@ import {
+   isGraphPatchedByTweakcc,
+   MODULE_STRUCT_SIZE,
+   parseAotGraphFromSection,
+-  TWEAKCC_PRELOAD_MODULE_PATH,
++  hasTweakccPreloadArg,
++  isTweakccPreloadModule,
+   type ParsedAotGraph,
+ } from './bunGraph';
+ import {
+@@ -241,7 +242,7 @@ const tryReadAotBinaryIdentityFast = (
+         readExact(fd, execBuf, payloadBase + execOff, 'Bun compileExecArgv');
+         execStr = execBuf.toString('utf8');
+       }
+-      if (execStr.includes(TWEAKCC_PRELOAD_MODULE_PATH)) {
++      if (hasTweakccPreloadArg(execStr)) {
+         patched = true;
+       }
+     }
+@@ -267,11 +268,9 @@ const tryReadAotBinaryIdentityFast = (
+           const o = i * MODULE_STRUCT_SIZE;
+           const nOff = metaTail.readUInt32LE(o);
+           const nLen = metaTail.readUInt32LE(o + 4);
+-          if (nLen !== TWEAKCC_PRELOAD_MODULE_PATH.length) continue;
+           const rel = nOff - minNameOff;
+           if (
+-            namesBuf.toString('utf8', rel, rel + nLen) ===
+-            TWEAKCC_PRELOAD_MODULE_PATH
++            isTweakccPreloadModule(namesBuf.toString('utf8', rel, rel + nLen))
+           ) {
+             patched = true;
+             break;
+@@ -653,7 +652,7 @@ export const inspectAotBinary = (binaryPath: string): AotBinaryInventory => {
+   const assets: AotBinaryInventoryAsset[] = [];
+   const canZstd = hasZstdSupport();
+   for (const mod of graph.modules) {
+-    if (mod.name === TWEAKCC_PRELOAD_MODULE_PATH || mod.contents.length === 0) {
++    if (isTweakccPreloadModule(mod.name) || mod.contents.length === 0) {
+       continue;
+     }
+     const isZst = mod.name.endsWith('.zst');

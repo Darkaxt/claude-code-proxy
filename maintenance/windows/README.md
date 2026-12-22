@@ -2,102 +2,62 @@
 
 ## Managed native Claude client
 
-The client stack is the official Windows x64 Claude executable, a pinned published
-`skrabe/tweakcc-fixed` package, and a pinned `skrabe/lobotomized-claude-code` prompt
-revision. They are maintained together by the existing daily ClaudeGPT automation.
-Requirements and acceptance live in `docs/claude-client-customization-spec.md`.
-The proxy and client have independent candidates; updating one does not rebuild
-or restart an unchanged other component.
+The client is the official Windows x64 Claude Code executable, patched by
+[tweakcc-fixed](https://github.com/skrabe/tweakcc-fixed) with the prompt profile
+[lobotomized-claude-code](https://github.com/skrabe/lobotomized-claude-code).
+Requirements live in `docs/claude-client-customization-spec.md`. The proxy and the
+client have independent candidates.
 
-Private state is `D:/Tools/claudegpt-maintenance/client`: `active.json` identifies
-the installed tuple and receipts; each `releases/<tuple>` retains the exact vendor
-input, package lock, prompt source/profile/adaptations, native payload readback,
-verification and frozen maintenance scripts. Each `run-<date>` retains the scoped
-manifest, activation receipt, known-good rollback and real-request evidence.
-Inspect these records before preparing another candidate. Preserve local edits.
+Claude Code 2.1.340 and later are Bun AOT executables: compiled code and data
+tables, no embedded JavaScript. tweakcc-fixed 2.11.7 can patch them on macOS and
+Linux only; `client/tweakcc-windows-pe.patch` adds Windows:
 
-Use `prepare-client.ps1` with explicit release, D: native/npm scratch, prompt repo
-and commit, CLI version and patcher version. It installs exact npm packages with
-`--ignore-scripts`, checks declared CLI support and the pristine Anthropic Windows
-signature, and copies ordinary prompt files. No WSL or symlinks are needed.
-Use the patcher's declared support plus reviewed prompt commits and actual checks;
-a README badge or a newer unsupported CLI release is insufficient compatibility
-evidence.
+- It finds and rewrites the last three sections (`.bundata`, `.buncode`,
+  `.bundata`). Bun finds them by name at run time and the image is
+  position-independent, so only the headers and one `.pdata` entry (the unwind
+  record for the whole code section, stored behind the payload) have to follow.
+- The vendor signature no longer matches after a change, so it is removed.
+- Files embedded in the bundle live under `B:/~BUN/root/` on Windows.
+- Windows can hold a new executable for a few seconds after its test runs; the
+  final rename waits for it.
 
-The managed `auth1`/`auth2` adaptations preserve durable task authorization for ordinary
-commits, pushes, releases and closure writes. `prepare-client.ps1` applies it
-before preflight; application rechecks it before patching. The reviewed community
-action-safety prompt is hash-bound, and unexpected source changes or profile edits
-refuse replacement pending review. Keep `adapt-client-authorization.mjs` and
-`client-overrides` with frozen maintenance scripts. Native payload inspection
-requires the exact adapted paragraph and absence of the stale reconfirmation rule.
-Run `test-adapt-client-authorization.mjs <pinned-community-prompt> <task-scratch>`
-for source-drift, user-edit and preserved-paragraph regressions. Run
-`probe-client-authorization.mjs <candidate-exe> <exact-probe-directory>` once and
-retain its `authorization-probe.json` in the release before finalization. It
-checks authorized push/evolving-payload continuity and confirmation for a new
-public destination or exceeded one-time scope, without writing shared state.
-This does not alter host permissions, provider enforcement or model routing.
-`auth2` supports the reviewed 2.1.318 community revision and retains its source/
-target inspection, credential and truthful-reporting contracts. `auth1` remains
-supported for the earlier 2.1.317 inputs. Unknown community hashes still refuse.
-Unmodified zero-identifier stock stubs containing literal interpolation syntax
-are retained under `profile-exclusions/pristine-literal-stubs`, with hashes in
-`literal-profile-exclusions.json`. Their native text remains unchanged. This
-avoids treating literal prose as a template in patcher 2.9.24; edited stubs refuse
-exclusion. A crashed or incompletely parsed preflight is never a zero-finding pass.
-Preflight uses the published CLI's explicit pristine-JS input, extracted with its
-public library from the hash-bound vendor binary into task scratch. This avoids
-implicit startup regenerating excluded stubs. Application still uses the unchanged
-published CLI with its explicit ID filter; native readback verifies those literal
-stock IDs were unselected.
+Any other layout is refused before a file is written. When upstream ships its own
+Windows support, drop the patch.
 
-Use `check-client-candidate.ps1 -Mode Preflight` and inspect the complete log;
-`review-client-preflight.mjs` records every finding. The cross-platform catalogue
-can report missing/nonunique native Windows sites even for unedited stubs. These
-are not a green preflight: retain and classify them and exclude uncertifiable
-named sites. `apply-client-profile.mjs` honors frontmatter/built-in shadows and
-retains overlapping inline loop files outside the active profile, using the
-current named variable-mapped prompts.
-The loop-overlap helper accepts exact reviewed hashes for both the historical
-2.1.138 and realigned 2.1.318 blobs, preserving either pair outside the active
-profile. Unknown bytes or existing conflicting exclusions refuse before either
-file moves. Run `test-client-loop-overlaps.mjs <old-release> <new-release>
-<task-scratch>` to verify both revisions, edit refusal and named-prompt retention.
-Application invokes the published community CLI unchanged with prompt IDs
-in-process (Windows argv is too short for
-the catalogue), plus the selected summary and read fixes. Experimental routers,
-refusal fallback, browser integration and permission bypass features remain off.
+Build and qualify with one command, through the pipeline gate (10240 MiB):
 
-Use `check-client-candidate.ps1 -Mode Apply`, inspect its exact outcome, then
-`-Mode Startup`, `inspect-client-payload.mjs` and `probe-client.mjs`. With patcher
-2.9.25 and later, rewind inspection requires the canonical native summary header
-to remain intact and the explanatory note to be appended; older waiting packages
-with the header-replacement patch must be withdrawn before a corrected candidate
-is prepared. Preserve their historical qualification evidence. Preflight review
-can use exact catalogue text when the optional community original-hash index is
-absent; unknown findings and edited text still remain unresolved. Payload
-inspection requires exact equality with the community tool's saved patched JS,
-cleared bytecode and actual replacement samples. The benign probe disables tools,
-MCP and hooks for that invocation, persists no conversation and never retries;
-the configured provider/model/effort are retained. If authentication expires,
-request the owner's existing proxy login and preserve the failed evidence.
+```powershell
+node client/build-client.mjs build   <run>\pins.json
+node client/build-client.mjs publish <run>\pins.json   # after the audit
+```
 
-On Windows, patcher 2.9.22 can finish writing the candidate but fail unlinking its
-temporary executable in its final cleanup. Preserve that original EBUSY failure.
-Do not rerun/rebuild automatically: observe process completion, inspect the exact
-failure site and output identities, independently verify the unchanged native
-payload/startup/request, and clean attributed scratch transactionally.
-`finalize-client-candidate.ps1` accepts only ordinary successful application or
-that narrowly classified postwrite cleanup failure with the independent checks;
-other failures remain blockers. It creates a hash-bound private verification and
-deployment manifest, retaining settings privately. Do not publish private state.
-If the updater guard is already enabled, finalization copies settings byte for
-byte instead of reserializing them. `test-client-settings-preservation.ps1`
-uses a qualified release and its probe receipt as read-only evidence, with a new
-exact fixture root, to verify byte preservation and the one-flag setup case.
+`pins.json` names the exact versions, commits and folders (see the header of
+`build-client.mjs`). Use the Claude Code version the patcher declares in
+`supportedClaudeCode`, not the newest one. `build` stops at the first failure and
+keeps each stage's log in the release folder. It verifies the vendor signature,
+runs the writer's tests, requires every prompt edit to take effect, starts the
+result, and then:
 
-`deploy-client.ps1` requires PowerShell 7.4+. Its default `Validate` changes no live
+- records the requests the stock and the patched client really send, for each
+  model, against a local mock API (`capture-client-requests.mjs`: isolated config,
+  dummy key, no network) and compares them;
+- makes one benign request and one authorization-scenario request on the ChatGPT
+  and on the Anthropic route (`probe-client.mjs`, `probe-client-authorization.mjs`).
+  These are never retried.
+
+`publish` only records the release as `pendingCandidate` in
+`D:/Tools/claudegpt-maintenance/client/active.json`; Reframe adopts it.
+
+Our only change to the prompt profile is `keepStock` in `build-client.mjs`: stock
+texts the profile strips that mark other people's content as data or guard against
+losing work. The profile's own action-safety text now covers durable authorization,
+which the earlier `auth1`/`auth2` overlays added; the authorization scenarios still
+have to pass. If they fail after a profile change, review the new text first.
+
+Before publishing, also run one real tool-using turn and one interactive session
+with the user's settings; the builder does not cover those.
+
+The legacy `deploy-client.ps1` (recovery of old `.local\bin` installations only) requires PowerShell 7.4+. Its default `Validate` changes no live
 file. `-Mode Apply` refuses running clients, changed inputs or protected files,
 checks that settings change only adds `DISABLE_AUTOUPDATER=1`, saves rollback,
 atomically replaces the executable/settings, verifies hashes/version and makes
@@ -120,12 +80,6 @@ post-activation probe failure. It makes no provider request and changes no live
 files. Preserve its concise result and clean scratch through transactional-cleanup
 after all consumers exit. Scripts and wrapper-only changes do not invalidate
 unchanged runtime verification; recheck affected behavior when it changes.
-
-Removed redundant inline loop overrides are accepted only when both are
-absent from the pinned prompt Git tree and the canonical variable-mapped loop
-files match that tree exactly. Missing local files alone do not establish removal;
-checkout drift, local edits and incomplete pairs refuse before mutation.
-`test-client-loop-absence.mjs <exact task scratch>` exercises this contract.
 
 Keep the one existing daily schedule and documented CLI background-updater disable
 setting. Create no separate auto-reapply hook or competing worker. A waiting
