@@ -23,10 +23,11 @@ const exe = at('claude.exe');
 const prompts = at('profile', 'system-prompts');
 const reminders = at('profile', 'system-reminders');
 const vendor = at('runtime', 'node_modules', '@anthropic-ai', 'claude-code-win32-x64', 'claude.exe');
-const localProfileRevision = 'pe1-stock2';
+const localProfileRevision = 'pe1-stock3';
 
 // The profile strips these. They mark other people's content as data, or guard against losing work. They do not
-// govern refusals (the server owns those), so their stock text is kept.
+// govern refusals (the server owns those), so their stock text is kept. So is the training-limits note: it tells the
+// model where its training was deliberately limited and to look things up there.
 const keepStock = [
   'agent-prompt-security-monitor-for-autonomous-agent-actions',
   'data-auto-mode-recon-header',
@@ -36,6 +37,7 @@ const keepStock = [
   'system-prompt-curl-form-string',
   'system-prompt-downloaded-files-untrusted',
   'system-prompt-tool-result-prompt-injection-warning',
+  'system-prompt-training-limits-note',
   'system-prompt-untrusted-repo-file-layout-guard',
   'system-reminder-queued-notifications-delivery',
   'tool-description-artifact-action-list-shared',

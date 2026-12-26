@@ -58,7 +58,9 @@ result, and then:
 
 `build-client.mjs` changes the prompt profile in two places. `keepStock` lists stock
 texts the profile strips that mark other people's content as data or guard against
-losing work; the build stops when a profile update strips another such warning.
+losing work; the build stops when a profile update strips another such warning. It
+also keeps the vendor's note about deliberate limits in the model's training, which
+the profile first reworded and then removed.
 `credentialRule` adds one sentence to the action-safety text. The profile's own action-safety text now covers durable authorization,
 which the earlier `auth1`/`auth2` overlays added; the authorization scenarios still
 have to pass. If they fail after a profile change, review the new text first.
