@@ -34,7 +34,7 @@ export function runPrint(binary, model, cwd, env, extra = []) {
   });
 }
 
-export async function captureRequests(binary, directory, model) {
+export async function captureRequests(binary, directory, model, extra = []) {
   await fs.mkdir(directory, { recursive: true });
   const bodies = [];
   const server = http.createServer((req, res) => {
@@ -53,7 +53,7 @@ export async function captureRequests(binary, directory, model) {
   const env = { ...withoutSession(process.env), CLAUDE_CONFIG_DIR: path.join(directory, 'config'), TEMP: directory, TMP: directory,
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.address().port}`, ANTHROPIC_API_KEY: 'sk-ant-mock',
     DISABLE_AUTOUPDATER: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
-  const result = await runPrint(binary, model, directory, env);
+  const result = await runPrint(binary, model, directory, env, extra);
   server.close();
   const main = bodies.find(b => Array.isArray(b.tools) && b.tools.length > 0);
   await fs.writeFile(path.join(directory, 'request.json'), JSON.stringify(main ?? null, null, 1));

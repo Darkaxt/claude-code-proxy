@@ -1,5 +1,5 @@
 diff --git a/src/aot/apply.ts b/src/aot/apply.ts
-index de4e97e..057772a 100644
+index dd0efdd..3aee2da 100644
 --- a/src/aot/apply.ts
 +++ b/src/aot/apply.ts
 @@ -213,6 +213,33 @@ const assertAotBinaryStarts = async (
@@ -36,7 +36,25 @@ index de4e97e..057772a 100644
  const copyFileWithClone = async (src: string, dst: string): Promise<void> => {
    try {
      await fs.copyFile(src, dst, fs.constants.COPYFILE_FICLONE);
-@@ -1218,7 +1245,7 @@ export const applyAotCustomization = async (
+@@ -691,7 +718,6 @@ export const applyAotCustomization = async (
+   const needsProxy =
+     Object.values(apiTransformRequested).some(v => v !== false && v !== null) ||
+     promptOutcome.proxyPromptRules.length > 0 ||
+-    promptOutcome.resentPromptRules.length > 0 ||
+     promptOutcome.removedSections.length > 0;
+ 
+   let proxyEnvKey: string | null = null;
+@@ -1133,7 +1159,8 @@ export const applyAotCustomization = async (
+           }
+         : null,
+       proxyPromptRules: proxyActivated ? promptOutcome.proxyPromptRules : [],
+-      resentPromptRules: proxyActivated ? promptOutcome.resentPromptRules : [],
++      // Off: these rules match any system text, the user's own instructions included.
++      resentPromptRules: [],
+       removedSections: proxyActivated ? promptOutcome.removedSections : [],
+     },
+     webFetchUserAgent: webFetchUa,
+@@ -1220,7 +1247,7 @@ export const applyAotCustomization = async (
      if (stagedInLiveDir) {
        const targetMode = (await fs.stat(livePath)).mode;
        await fs.chmod(tempBinaryPath, targetMode);
@@ -45,7 +63,7 @@ index de4e97e..057772a 100644
      } else {
        await replaceFileFromSourceBreakingHardLinks(
          livePath,
-@@ -1228,7 +1255,9 @@ export const applyAotCustomization = async (
+@@ -1230,7 +1257,9 @@ export const applyAotCustomization = async (
      }
    } finally {
      if (stagedInLiveDir) {
@@ -674,10 +692,10 @@ index 232475c..50cca4f 100644
      }
      const isZst = mod.name.endsWith('.zst');
 diff --git a/src/aot/preloadRuntime.ts b/src/aot/preloadRuntime.ts
-index b1fd237..3096d94 100644
+index 47cdfa8..0f61fb3 100644
 --- a/src/aot/preloadRuntime.ts
 +++ b/src/aot/preloadRuntime.ts
-@@ -344,6 +344,32 @@ if (
+@@ -345,6 +345,32 @@ if (
  const hasConfiguredUpstream = () =>
    activeUpstreamBase !== undefined || invalidUpstreamBase !== null;
  
@@ -710,7 +728,7 @@ index b1fd237..3096d94 100644
  const applyBaseUrlWrite = (val) => {
    if (val === undefined || val === null || String(val).trim() === '') {
      activeUpstreamBase = undefined;
-@@ -353,11 +379,7 @@ const applyBaseUrlWrite = (val) => {
+@@ -354,11 +380,7 @@ const applyBaseUrlWrite = (val) => {
    }
    const trimmed = String(val).trim();
    if (isSelfProxyUrl(trimmed)) {
@@ -723,7 +741,7 @@ index b1fd237..3096d94 100644
      return true;
    }
    if (!isValidHttpUpstreamUrl(trimmed)) {
-@@ -370,18 +392,16 @@ const applyBaseUrlWrite = (val) => {
+@@ -371,18 +393,16 @@ const applyBaseUrlWrite = (val) => {
    }
    activeUpstreamBase = trimmed;
    invalidUpstreamBase = null;
@@ -745,7 +763,7 @@ index b1fd237..3096d94 100644
      activeUpstreamBase = undefined;
      invalidUpstreamBase = null;
    }
-@@ -401,18 +421,14 @@ const resolveUpstreamTarget = () => {
+@@ -402,18 +422,14 @@ const resolveUpstreamTarget = () => {
    return { base: 'https://api.anthropic.com' };
  };
  
@@ -767,7 +785,7 @@ index b1fd237..3096d94 100644
          }
          const value = Reflect.get(target, prop, target);
          return typeof value === 'function' ? value.bind(target) : value;
-@@ -440,19 +456,19 @@ const installAnthropicBaseUrlHook = (proxyUrl) => {
+@@ -441,19 +457,19 @@ const installAnthropicBaseUrlHook = (proxyUrl) => {
        has(target, prop) {
          if (prop === 'ANTHROPIC_BASE_URL') {
            syncDirectEnvWrite();
@@ -790,7 +808,7 @@ index b1fd237..3096d94 100644
            };
          }
          return Object.getOwnPropertyDescriptor(target, prop);
-@@ -522,6 +538,8 @@ const scrubbedEnv = (env) => {
+@@ -523,6 +539,8 @@ const scrubbedEnv = (env) => {
            : undefined;
      if (restored === undefined) delete src.ANTHROPIC_BASE_URL;
      else src.ANTHROPIC_BASE_URL = restored;
@@ -799,7 +817,7 @@ index b1fd237..3096d94 100644
    }
    if (injectedModelCapsValue !== null) {
      if (inherited || src.CLAUDE_CODE_MODEL_CAPABILITIES === injectedModelCapsValue) {
-@@ -1939,7 +1957,7 @@ const startAuthenticatedLoopbackProxy = () => {
+@@ -1952,7 +1970,7 @@ const startAuthenticatedLoopbackProxy = () => {
    const proxyUrl = 'http://127.0.0.1:' + server.port + tokenPrefix;
    boundProxyUrl = proxyUrl;
    process.env[CFG.proxyEnvKey] = proxyUrl;
@@ -809,10 +827,10 @@ index b1fd237..3096d94 100644
  };
  
 diff --git a/src/aot/promptsAndRuntime.test.ts b/src/aot/promptsAndRuntime.test.ts
-index cfa5ecf..c3e90ec 100644
+index d693755..e1acc67 100644
 --- a/src/aot/promptsAndRuntime.test.ts
 +++ b/src/aot/promptsAndRuntime.test.ts
-@@ -1658,6 +1658,20 @@ const r2 = await (await fetch(process.env.ANTHROPIC_BASE_URL + '/v1/messages', {
+@@ -1718,6 +1718,20 @@ const r2 = await (await fetch(process.env.ANTHROPIC_BASE_URL + '/v1/messages', {
  })).json();
  if (r2.server !== 'late-b') throw new Error('expected late-b via Bun.env, got ' + JSON.stringify(r2));
  

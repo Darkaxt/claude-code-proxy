@@ -61,6 +61,12 @@ texts the profile strips that mark other people's content as data or guard again
 losing work; the build stops when a profile update strips another such warning. It
 also keeps the vendor's note about deliberate limits in the model's training, which
 the profile first reworded and then removed.
+
+The patcher's `resentPromptRules` are switched off in `tweakcc-windows-pe.patch`. They
+edit any matching text in the request's system part, so they would also rewrite a
+custom agent or appended instructions that quote a prompt. The build sends such
+quotes through the client and stops if they change.
+
 `credentialRule` adds one sentence to the action-safety text. The profile's own action-safety text now covers durable authorization,
 which the earlier `auth1`/`auth2` overlays added; the authorization scenarios still
 have to pass. If they fail after a profile change, review the new text first.

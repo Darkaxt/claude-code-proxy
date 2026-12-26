@@ -23,7 +23,7 @@ const exe = at('claude.exe');
 const prompts = at('profile', 'system-prompts');
 const reminders = at('profile', 'system-reminders');
 const vendor = at('runtime', 'node_modules', '@anthropic-ai', 'claude-code-win32-x64', 'claude.exe');
-const localProfileRevision = 'pe1-stock3';
+const localProfileRevision = 'pe2-stock3';
 
 // The profile strips these. They mark other people's content as data, or guard against losing work. They do not
 // govern refusals (the server owns those), so their stock text is kept. So is the training-limits note: it tells the
@@ -192,12 +192,28 @@ async function applyProfile(tool) {
 
 /** Compares what the stock and the patched client really send, per model. */
 async function inspectRequests(stock) {
-  const stockText = id => stock.get(id).reduce((a, b) => (b.length > a.length ? b : a)).trim();
+  // Pieces are template source: they carry the ends of `${...}` and escaped characters, which are never sent.
+  const literal = piece => piece.replace(/^\}/, '').replace(/\$\{$/, '').replace(/\\([`$\\])/g, '$1').trim();
+  const stockText = id => stock.get(id).map(literal).reduce((a, b) => (b.length > a.length ? b : a));
+  /** The whole lines, model names included, in which a request carries the text; null when it does not. */
+  const rendered = (request, text) => {
+    for (const part of [request.system, request.messages, ...request.tools.map(t => t.description ?? '')]) {
+      const at = part.indexOf(text);
+      if (at >= 0) return part.slice(part.lastIndexOf('\n', at) + 1, `${part}\n`.indexOf('\n', at + text.length));
+    }
+    return null;
+  };
+  // The user's own instructions may quote a prompt that the profile edits; they must arrive as written.
+  const quoted = [...stock].filter(([id, pieces]) => id.startsWith('system-prompt-') && !keepStock.includes(id) && pieces.length === 1)
+    .map(([id]) => stockText(id)).filter(text => text.length >= 60).sort((a, b) => a.length - b.length).slice(0, 20);
+  const ownInstructions = `# My own rules\n\n${quoted.map(text => `> ${text} (quoted)`).join('\n\n')}\n\n${quoted[0]}`;
+  const extra = ['--append-system-prompt', ownInstructions];
+  const trainingNote = stockText('system-prompt-training-limits-note');
   const actionSafety = withoutHeader(await fs.readFile(path.join(prompts, 'system-prompt-action-safety-opus-5-6.md'), 'utf8'));
   const instructionCharacters = {}, checks = {}, patchedTools = {};
   for (const model of captureModels) {
-    const before = await captureRequests(vendor, path.join(scratch, 'capture', `stock-${model}`), model);
-    const after = await captureRequests(exe, path.join(scratch, 'capture', `patched-${model}`), model);
+    const before = await captureRequests(vendor, path.join(scratch, 'capture', `stock-${model}`), model, extra);
+    const after = await captureRequests(exe, path.join(scratch, 'capture', `patched-${model}`), model, extra);
     const has = (request, text) => request.system.includes(text) || request.messages.includes(text) || request.tools.some(t => t.description?.includes(text));
     const names = request => request.tools.map(t => t.name).join();
     patchedTools[model] = after.tools;
@@ -205,7 +221,9 @@ async function inspectRequests(stock) {
     checks[`${model}: same tools as stock`] = names(before) === names(after);
     checks[`${model}: profile action-safety text sent`] = has(after, actionSafety);
     checks[`${model}: stock re-confirmation sentence absent`] = !has(after, "approval in one context doesn't extend to the next");
-    checks[`${model}: kept warnings sent wherever stock sends them`] = keepStock.every(id => !has(before, stockText(id)) || has(after, stockText(id)));
+    checks[`${model}: kept warnings sent wherever stock sends them`] = keepStock.every(id => rendered(after, stockText(id)) === rendered(before, stockText(id)));
+    checks[`${model}: the user's own instructions arrive unchanged`] = has(before, ownInstructions) && has(after, ownInstructions);
+    if (model.endsWith('-5-6')) checks[`${model}: training-limits note sent`] = has(after, trainingNote);
     checks[`${model}: downloaded-files warning sent`] = has(after, stockText('system-prompt-downloaded-files-untrusted'));
     checks[`${model}: shorter than stock`] = after.text.length < before.text.length;
   }
